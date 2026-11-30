@@ -1,0 +1,170 @@
+export type CategoryGroup = 'shoes' | 'bags';
+
+export interface Category {
+  id: string;
+  slug: string;
+  name: string;
+  group: CategoryGroup;
+  groupLabel: string;
+  description: string;
+  productCount?: number;
+}
+
+export interface ProductColor {
+  id: string;
+  name: string;
+  hex: string;
+}
+
+export interface ProductVariant {
+  id: string;
+  productId: string;
+  colorId: string;
+  sizeId?: string | null;
+  sizeLabel?: string | null;
+  stockQuantity: number;
+  reservedQuantity: number;
+  availableQuantity: number;
+}
+
+export interface Product {
+  id: string;
+  sku: string;
+  name: string;
+  description: string;
+  price: number; // SYP
+  oldPrice?: number; // SYP
+  images: string[];
+  categoryId: string;
+  categorySlug: string;
+  categoryName: string;
+  group: CategoryGroup;
+  colors: ProductColor[];
+  sizes?: string[]; // Numeric sizes e.g. ['36','37','38','39','40','41'] for shoes; omitted for bags unless explicitly needed
+  sizeStock?: Record<string, number>; // Per-size stock counts to disable unavailable sizes
+  variants?: ProductVariant[];
+  stock: number;
+  isNew?: boolean;
+  isBestSeller?: boolean;
+  material?: string;
+}
+
+export interface CartItem {
+  id: string;
+  product: Product;
+  selectedColor: ProductColor;
+  selectedSize?: string;
+  quantity: number;
+}
+
+export type OrderStatus =
+  | 'pending'
+  | 'payment_review'
+  | 'paid'
+  | 'payment_rejected'
+  | 'confirmed'
+  | 'shipping'
+  | 'delivered'
+  | 'cancelled';
+
+export interface ShamCashSettings {
+  accountHolderName: string;
+  accountNumber: string;
+  qrCodeImage?: string;
+  welcomeMessage: string;
+  updatedAt?: string;
+}
+
+export type TransferProofStatus = 'pending_review' | 'approved' | 'rejected';
+
+export interface TransferProof {
+  id: string;
+  orderId: string;
+  orderNumber: string;
+  amountSyp: number;
+  receiptImage?: string;
+  senderName?: string;
+  senderPhone?: string;
+  transactionRef?: string;
+  submittedAt: string;
+  status: TransferProofStatus;
+  reviewedAt?: string;
+  rejectionReason?: string;
+}
+
+export interface OrderItemSummary {
+  productId: string;
+  productName: string;
+  colorName: string;
+  size?: string;
+  quantity: number;
+  unitPrice: number;
+  image: string;
+}
+
+export interface Order {
+  id: string;
+  orderNumber: string;
+  customerName: string;
+  customerPhone: string;
+  city: string;
+  address: string;
+  notes?: string;
+  items: OrderItemSummary[];
+  totalAmount: number;
+  status: OrderStatus;
+  createdAt: string;
+}
+
+export type ReservationStatus = 'active' | 'confirmed' | 'completed' | 'cancelled';
+
+export interface Reservation {
+  id: string;
+  reservationNumber: string;
+  productId: string;
+  productName: string;
+  productImage: string;
+  unitPrice: number;
+  colorName: string;
+  size?: string;
+  customerName: string;
+  customerPhone: string;
+  pickupBranch: string;
+  durationHours?: number;
+  expiresAtUtc?: string;
+  holdUntil: string;
+  status: ReservationStatus;
+  createdAt: string;
+}
+
+export interface UserProfile {
+  id: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  city?: string;
+  address?: string;
+}
+
+export type AdminRole = 'manager' | 'supervisor';
+
+export interface AdminStaffMember {
+  id: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  role: AdminRole;
+  active: boolean;
+  lastActive: string;
+}
+
+export interface CustomerSummary {
+  id: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  city: string;
+  ordersCount: number;
+  totalSpent: number;
+  joinedAt: string;
+}

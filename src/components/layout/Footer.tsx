@@ -1,0 +1,111 @@
+import React from 'react';
+import { Link } from 'react-router-dom';
+import { MapPin, Phone, Mail, ShieldCheck } from 'lucide-react';
+import { PicassoLogo } from '../common/PicassoLogo';
+import { useStore } from '../../context/StoreContext';
+import { STORE_OFFICIAL_ADDRESS } from '../../config/storeConfig';
+
+export const Footer: React.FC = () => {
+  const { categories } = useStore();
+  const shoeCategories = categories.filter((c) => c.group === 'shoes');
+  const bagCategories = categories.filter((c) => c.group === 'bags');
+
+  return (
+    <footer className="bg-[#08080A] border-t border-white/[0.08] pt-14 pb-24 md:pb-12">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-10 pb-12 border-b border-white/[0.08]">
+          {/* Brand Info */}
+          <div className="space-y-4">
+            <PicassoLogo showArabic size="md" />
+            <p className="text-sm text-[#B5B0A6] leading-relaxed">
+              دار متخصصة في الأحذية والحقائب النسائية الفاخرة. نصمم وننتقي قطعاً تجمع بين الحرفية العالية والأناقة العصرية لتبدأ أناقتكِ من أدق التفاصيل.
+            </p>
+            <div className="pt-2">
+              <Link
+                to="/admin"
+                className="inline-flex items-center gap-2 text-xs font-medium text-[#D4AF37] hover:text-[#E5C76B] transition-colors"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>الدخول إلى لوحة تحكم الإدارة</span>
+              </Link>
+            </div>
+          </div>
+
+          {/* Shoes Categories */}
+          <div>
+            <h3 className="text-sm font-bold text-[#FAF8F5] mb-4">الأحذية النسائية</h3>
+            <ul className="space-y-2.5 text-sm text-[#B5B0A6]">
+              {shoeCategories.map((cat) => (
+                <li key={cat.id}>
+                  <Link
+                    to={`/category/${cat.slug}`}
+                    className="hover:text-[#D4AF37] transition-colors"
+                  >
+                    {cat.name}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {/* Bags Categories */}
+          <div>
+            <h3 className="text-sm font-bold text-[#FAF8F5] mb-4">الحقائب النسائية</h3>
+            <ul className="space-y-2.5 text-sm text-[#B5B0A6]">
+              {bagCategories.map((cat) => (
+                <li key={cat.id}>
+                  <Link
+                    to={`/category/${cat.slug}`}
+                    className="hover:text-[#D4AF37] transition-colors"
+                  >
+                    {cat.name}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {/* Contact & Address */}
+          <div>
+            <h3 className="text-sm font-bold text-[#FAF8F5] mb-4">تواصل معنا</h3>
+            <ul className="space-y-3 text-sm text-[#B5B0A6]">
+              <li className="flex items-start gap-2.5">
+                <MapPin className="w-4 h-4 text-[#D4AF37] shrink-0 mt-1" />
+                <span>{STORE_OFFICIAL_ADDRESS}</span>
+              </li>
+              <li className="flex items-center gap-2.5">
+                <Phone className="w-4 h-4 text-[#D4AF37] shrink-0" />
+                <span dir="ltr" className="tabular-nums">
+                  +963 11 334 8900
+                </span>
+              </li>
+              <li className="flex items-center gap-2.5">
+                <Mail className="w-4 h-4 text-[#D4AF37] shrink-0" />
+                <span dir="ltr">concierge@picasso-sy.com</span>
+              </li>
+            </ul>
+
+            <div className="mt-5 pt-4 border-t border-white/[0.06] flex items-center gap-4 text-xs text-[#B5B0A6]">
+              <Link to="/account" className="hover:text-[#D4AF37] transition-colors">
+                حسابي
+              </Link>
+              <span aria-hidden="true">·</span>
+              <Link to="/account/orders" className="hover:text-[#D4AF37] transition-colors">
+                طلباتي
+              </Link>
+              <span aria-hidden="true">·</span>
+              <Link to="/account/reservations" className="hover:text-[#D4AF37] transition-colors">
+                حجوزاتي
+              </Link>
+            </div>
+          </div>
+        </div>
+
+        <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#7C776E]">
+          <p>© {new Date().getFullYear()} PICASSO – بيكاسو. جميع الحقوق محفوظة.</p>
+          <p>الأسعار معتمدة بالليرة السورية (SYP)</p>
+        </div>
+      </div>
+    </footer>
+  );
+};

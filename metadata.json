@@ -1,0 +1,6 @@
+{
+  "name": "PICASSO – بيكاسو",
+  "description": "متجر بيكاسو الفاخر للأحذية والحقائب النسائية — أناقتك تبدأ من التفاصيل",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
