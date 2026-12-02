@@ -1,8 +1,22 @@
 import React, { useState } from 'react';
-import { CheckCircle2, XCircle, Clock, Maximize2, X, FileCheck2 } from 'lucide-react';
+import {
+  CheckCircle2,
+  XCircle,
+  Clock,
+  Maximize2,
+  X,
+  FileCheck2,
+  MessageCircle,
+  Copy,
+  Check,
+} from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { formatSYP } from '../../utils/currency';
-import { TransferProofStatus } from '../../types';
+import { Order, TransferProof, TransferProofStatus } from '../../types';
+import {
+  buildWhatsAppPaymentConfirmationUrl,
+  formatWhatsAppPaymentConfirmationText,
+} from '../../config/storeConfig';
 
 const PROOF_STATUS_META: Record<
   TransferProofStatus,
@@ -14,17 +28,27 @@ const PROOF_STATUS_META: Record<
 };
 
 export const AdminTransfersPage: React.FC = () => {
-  const { transferProofs, approveTransferProof, rejectTransferProof } = useStore();
+  const { transferProofs, orders, approveTransferProof, rejectTransferProof, showToast } = useStore();
 
   const [filter, setFilter] = useState<'all' | TransferProofStatus>('all');
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
+  const [whatsAppOrder, setWhatsAppOrder] = useState<Order | null>(null);
+  const [copiedWa, setCopiedWa] = useState(false);
 
   const filtered =
     filter === 'all'
       ? transferProofs
       : transferProofs.filter((p) => p.status === filter);
+
+  const handleApproveProof = async (proof: TransferProof) => {
+    await approveTransferProof(proof.id);
+    const matchingOrder = orders.find((o) => o.id === proof.orderId);
+    if (matchingOrder) {
+      setWhatsAppOrder(matchingOrder);
+    }
+  };
 
   const handleConfirmReject = (proofId: string) => {
     if (!rejectReason.trim()) return;
@@ -33,13 +57,33 @@ export const AdminTransfersPage: React.FC = () => {
     setRejectReason('');
   };
 
+  const handleCopyWhatsApp = async (order: Order) => {
+    const text = formatWhatsAppPaymentConfirmationText(order);
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const el = document.createElement('textarea');
+      el.value = text;
+      el.setAttribute('readonly', '');
+      el.style.position = 'absolute';
+      el.style.left = '-9999px';
+      document.body.appendChild(el);
+      el.select();
+      document.execCommand('copy');
+      document.body.removeChild(el);
+    }
+    setCopiedWa(true);
+    showToast('تم نسخ رسالة تأكيد الواتساب', 'success');
+    setTimeout(() => setCopiedWa(false), 2200);
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-[#FAF8F5]">مراجعة التحويلات</h1>
           <p className="text-xs sm:text-sm text-[#B5B0A6] mt-1">
-            مراجعة إيصالات وبيانات الحوالات المرسلة عبر شام كاش وتأكيد وصول المبلغ أو رفض الإثبات.
+            مراجعة إيصالات وبيانات الحوالات المرسلة عبر شام كاش وتأكيد وصول المبلغ وإرسال تأكيد الواتساب.
           </p>
         </div>
 
@@ -83,6 +127,7 @@ export const AdminTransfersPage: React.FC = () => {
           {filtered.map((proof) => {
             const meta = PROOF_STATUS_META[proof.status];
             const StatusIcon = meta.Icon;
+            const matchingOrder = orders.find((o) => o.id === proof.orderId);
 
             return (
               <article
@@ -174,7 +219,7 @@ export const AdminTransfersPage: React.FC = () => {
                     <div className="flex flex-wrap items-center gap-3">
                       <button
                         type="button"
-                        onClick={() => approveTransferProof(proof.id)}
+                        onClick={() => handleApproveProof(proof)}
                         className="min-h-[42px] px-5 rounded-xl bg-[#D4AF37] text-[#0A0A0C] text-xs font-bold inline-flex items-center gap-2 hover:bg-[#E5C76B] transition-colors"
                       >
                         <CheckCircle2 className="w-4 h-4" />
@@ -226,6 +271,22 @@ export const AdminTransfersPage: React.FC = () => {
                     )}
                   </div>
                 )}
+
+                {proof.status === 'approved' && matchingOrder && (
+                  <div className="pt-3 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-3">
+                    <span className="text-xs text-emerald-300">
+                      تم تأكيد الحوالة — يمكنكِ إرسال رسالة التأكيد للعميلة عبر واتساب.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setWhatsAppOrder(matchingOrder)}
+                      className="min-h-[40px] px-4 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-xs font-bold inline-flex items-center gap-2 hover:bg-emerald-500/25 transition-colors"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                      <span>تأكيد واتساب للعميلة</span>
+                    </button>
+                  </div>
+                )}
               </article>
             );
           })}
@@ -260,6 +321,70 @@ export const AdminTransfersPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* WhatsApp Payment Confirmation Modal */}
+      {whatsAppOrder && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="رسالة تأكيد واتساب للعميلة"
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="max-w-lg w-full rounded-2xl bg-[#121216] border border-[#D4AF37]/35 p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <MessageCircle className="w-5 h-5 text-emerald-400" />
+                <h2 className="text-base font-bold text-[#FAF8F5]">
+                  رسالة تأكيد واتساب للعميلة
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWhatsAppOrder(null)}
+                aria-label="إغلاق نافذة الواتساب"
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#B5B0A6] hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-[#FAF8F5] bg-[#19191F] border border-white/[0.08] rounded-xl p-4 max-h-64 overflow-y-auto">
+              {formatWhatsAppPaymentConfirmationText(whatsAppOrder)}
+            </pre>
+
+            <div className="flex flex-wrap items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => handleCopyWhatsApp(whatsAppOrder)}
+                className="min-h-[42px] px-4 rounded-xl bg-[#19191F] border border-white/15 text-xs font-semibold text-[#FAF8F5] inline-flex items-center gap-2 hover:border-[#D4AF37]"
+              >
+                {copiedWa ? (
+                  <>
+                    <Check className="w-4 h-4 text-emerald-400" />
+                    <span>تم النسخ</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4 text-[#D4AF37]" />
+                    <span>نسخ رسالة الواتساب</span>
+                  </>
+                )}
+              </button>
+
+              <a
+                href={buildWhatsAppPaymentConfirmationUrl(whatsAppOrder)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[42px] px-5 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-2 hover:bg-emerald-500 transition-colors"
+              >
+                <MessageCircle className="w-4 h-4" />
+                <span>إرسال عبر واتساب</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
+

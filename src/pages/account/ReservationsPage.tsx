@@ -1,9 +1,10 @@
-import React from 'react';
-import { Link } from 'react-router-dom';
-import { CalendarClock, CheckCircle2, Clock, XCircle, ArrowRight } from 'lucide-react';
+import React, { useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { CalendarClock, CheckCircle2, Clock, XCircle, ArrowRight, Wallet } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { formatSYP } from '../../utils/currency';
 import { SafeImage } from '../../components/common/SafeImage';
+import { ReservationCountdown } from '../../components/common/ReservationCountdown';
 import { ReservationStatus } from '../../types';
 import { RESERVATION_DURATION_HOURS, STORE_OFFICIAL_ADDRESS } from '../../config/storeConfig';
 
@@ -12,10 +13,22 @@ const RES_STATUS: Record<ReservationStatus, { label: string; colorClass: string;
   confirmed: { label: 'جاهز للاستلام', colorClass: 'text-emerald-400', Icon: CheckCircle2 },
   completed: { label: 'مكتمل', colorClass: 'text-sky-300', Icon: CheckCircle2 },
   cancelled: { label: 'ملغى', colorClass: 'text-red-400', Icon: XCircle },
+  expired: { label: 'منتهي الصلاحية', colorClass: 'text-red-400', Icon: XCircle },
 };
 
 export const ReservationsPage: React.FC = () => {
-  const { reservations, cancelReservation } = useStore();
+  const navigate = useNavigate();
+  const { reservations, cancelReservation, createOrderFromReservation } = useStore();
+  const [convertingId, setConvertingId] = useState<string | null>(null);
+
+  const handleConvertToPurchase = async (reservationId: string) => {
+    setConvertingId(reservationId);
+    const createdOrder = await createOrderFromReservation(reservationId);
+    setConvertingId(null);
+    if (createdOrder) {
+      navigate(`/payment/${createdOrder.id}?submitted=1`);
+    }
+  };
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 pb-24 space-y-6">
@@ -50,7 +63,7 @@ export const ReservationsPage: React.FC = () => {
       ) : (
         <div className="space-y-4">
           {reservations.map((res) => {
-            const meta = RES_STATUS[res.status];
+            const meta = RES_STATUS[res.status] || RES_STATUS.active;
             const StatusIcon = meta.Icon;
             return (
               <article
@@ -65,8 +78,8 @@ export const ReservationsPage: React.FC = () => {
                       className="w-full h-full object-cover"
                     />
                   </div>
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex items-center gap-2 text-xs text-[#B5B0A6]">
+                  <div className="min-w-0 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#B5B0A6]">
                       <span className="font-bold text-[#FAF8F5] tabular-nums" dir="ltr">
                         {res.reservationNumber}
                       </span>
@@ -75,6 +88,12 @@ export const ReservationsPage: React.FC = () => {
                         <StatusIcon className="w-3.5 h-3.5" />
                         <span>{meta.label}</span>
                       </span>
+                      {res.status === 'active' && res.expiresAtUtc && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <ReservationCountdown expiresAtUtc={res.expiresAtUtc} compact />
+                        </>
+                      )}
                     </div>
                     <Link
                       to={`/product/${res.productId}`}
@@ -99,19 +118,36 @@ export const ReservationsPage: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="flex sm:flex-col items-center sm:items-end justify-between gap-3 shrink-0">
+                <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2.5 shrink-0">
                   <span className="text-sm font-bold text-[#D4AF37] tabular-nums">
                     {formatSYP(res.unitPrice)}
                   </span>
-                  {(res.status === 'active' || res.status === 'confirmed') && (
-                    <button
-                      type="button"
-                      onClick={() => cancelReservation(res.id)}
-                      className="min-h-[40px] px-4 rounded-xl bg-[#19191F] border border-white/10 text-xs font-medium text-[#B5B0A6] hover:text-red-400 hover:border-red-500/30 transition-colors"
-                    >
-                      إلغاء الحجز
-                    </button>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {res.status === 'active' && (
+                      <button
+                        type="button"
+                        disabled={convertingId === res.id}
+                        onClick={() => handleConvertToPurchase(res.id)}
+                        className="min-h-[40px] px-3.5 rounded-xl bg-[#D4AF37] text-[#0A0A0C] text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#E5C76B] disabled:opacity-60 transition-colors"
+                      >
+                        <Wallet className="w-3.5 h-3.5" />
+                        <span>
+                          {convertingId === res.id
+                            ? 'جاري التحويل...'
+                            : 'تحويل عبر شام كاش لتأكيد الشراء'}
+                        </span>
+                      </button>
+                    )}
+                    {(res.status === 'active' || res.status === 'confirmed') && (
+                      <button
+                        type="button"
+                        onClick={() => cancelReservation(res.id)}
+                        className="min-h-[40px] px-4 rounded-xl bg-[#19191F] border border-white/10 text-xs font-medium text-[#B5B0A6] hover:text-red-400 hover:border-red-500/30 transition-colors"
+                      >
+                        إلغاء الحجز
+                      </button>
+                    )}
+                  </div>
                 </div>
               </article>
             );
@@ -121,3 +157,4 @@ export const ReservationsPage: React.FC = () => {
     </div>
   );
 };
+

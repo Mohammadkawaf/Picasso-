@@ -1,24 +1,38 @@
 import React from 'react';
-import { Plus, Minus } from 'lucide-react';
+import { useOutletContext } from 'react-router-dom';
+import { Plus, Minus, Lock } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
+import { AdminRole } from '../../types';
 import { SHOE_SIZES } from '../../data/categories';
 
 export const AdminInventoryPage: React.FC = () => {
+  const { role } = useOutletContext<{ role: AdminRole }>();
   const { products, adjustProductStock } = useStore();
+  const isManager = role === 'manager';
 
   const adjustStock = (productId: string, delta: number) => {
+    if (!isManager) return;
     void adjustProductStock(productId, delta);
   };
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl sm:text-2xl font-bold text-[#FAF8F5]">
-          إدارة الألوان والمقاسات والمخزون
-        </h1>
-        <p className="text-xs sm:text-sm text-[#B5B0A6] mt-1">
-          متابعة سريعة لتوفر الألوان والمقاسات الرقمية للأحذية وتحديث كميات المخزون.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-bold text-[#FAF8F5]">
+            إدارة الألوان والمقاسات والمخزون
+          </h1>
+          <p className="text-xs sm:text-sm text-[#B5B0A6] mt-1">
+            متابعة سريعة لتوفر الألوان والمقاسات الرقمية للأحذية وتحديث كميات المخزون.
+          </p>
+        </div>
+
+        {!isManager && (
+          <div className="inline-flex items-center gap-2 px-4 min-h-[44px] rounded-xl bg-[#121216] border border-white/10 text-xs text-[#B5B0A6] self-start">
+            <Lock className="w-4 h-4 text-[#D4AF37]" />
+            <span>تعديل كميات المخزون متاح للمدير العام فقط</span>
+          </div>
+        )}
       </div>
 
       {/* Standard Size Reference */}
@@ -50,7 +64,9 @@ export const AdminInventoryPage: React.FC = () => {
                 <th className="py-3.5 px-4 font-semibold">المنتج</th>
                 <th className="py-3.5 px-4 font-semibold">الألوان المتاحة</th>
                 <th className="py-3.5 px-4 font-semibold">المقاسات</th>
-                <th className="py-3.5 px-4 font-semibold">تعديل الكمية</th>
+                <th className="py-3.5 px-4 font-semibold">
+                  {isManager ? 'تعديل الكمية' : 'الكمية المتوفرة'}
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06]">
@@ -77,27 +93,33 @@ export const AdminInventoryPage: React.FC = () => {
                     {p.sizes && p.sizes.length > 0 ? p.sizes.join(' · ') : 'مقاس قياسي (بدون أرقام)'}
                   </td>
                   <td className="py-3.5 px-4">
-                    <div className="inline-flex items-center gap-2 bg-[#19191F] border border-white/10 rounded-xl p-1">
-                      <button
-                        type="button"
-                        onClick={() => adjustStock(p.id, -1)}
-                        aria-label={`إنقاص مخزون ${p.name}`}
-                        className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg hover:bg-white/[0.06]"
-                      >
-                        <Minus className="w-3.5 h-3.5" />
-                      </button>
-                      <span className="min-w-[36px] text-center text-xs font-bold text-[#D4AF37] tabular-nums">
-                        {p.stock}
+                    {isManager ? (
+                      <div className="inline-flex items-center gap-2 bg-[#19191F] border border-white/10 rounded-xl p-1">
+                        <button
+                          type="button"
+                          onClick={() => adjustStock(p.id, -1)}
+                          aria-label={`إنقاص مخزون ${p.name}`}
+                          className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg hover:bg-white/[0.06]"
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="min-w-[36px] text-center text-xs font-bold text-[#D4AF37] tabular-nums">
+                          {p.stock}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => adjustStock(p.id, 1)}
+                          aria-label={`زيادة مخزون ${p.name}`}
+                          className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg hover:bg-white/[0.06]"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="text-xs font-bold text-[#D4AF37] tabular-nums">
+                        {p.stock} قطعة
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => adjustStock(p.id, 1)}
-                        aria-label={`زيادة مخزون ${p.name}`}
-                        className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg hover:bg-white/[0.06]"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                    )}
                   </td>
                 </tr>
               ))}

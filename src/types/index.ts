@@ -116,7 +116,18 @@ export interface Order {
   createdAt: string;
 }
 
-export type ReservationStatus = 'active' | 'confirmed' | 'completed' | 'cancelled';
+export type ReservationStatus = 'active' | 'confirmed' | 'completed' | 'expired' | 'cancelled';
+
+export interface AdminNotification {
+  id: string;
+  type: string;
+  title: string;
+  body: string;
+  referenceType?: string;
+  referenceId?: string;
+  isRead: boolean;
+  createdAt: string;
+}
 
 export interface Reservation {
   id: string;

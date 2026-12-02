@@ -15,12 +15,12 @@ import { useStore } from '../../context/StoreContext';
 import { calculateDiscountPercent, formatSYP } from '../../utils/currency';
 import { SafeImage } from '../../components/common/SafeImage';
 import { ProductColor } from '../../types';
-import { isProductSizeAvailable } from '../../config/storeConfig';
+import { isProductSizeAvailable, isProductVariantAvailable } from '../../config/storeConfig';
 
 export const ProductDetailsPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { products, addToCart, isFavorite, toggleFavorite, showToast } = useStore();
+  const { products, user, addToCart, isFavorite, toggleFavorite, showToast } = useStore();
 
   const product = products.find((p) => p.id === id);
 
@@ -77,9 +77,14 @@ export const ProductDetailsPage: React.FC = () => {
       showToast('يرجى اختيار المقاس أولاً', 'error');
       return false;
     }
-    if (requiresSize && selectedSize && !isProductSizeAvailable(product, selectedSize)) {
-      setSelectionError('عذراً، المقاس المحدد غير متوفر حالياً ولا يمكن حجزه.');
-      showToast('المقاس المحدد غير متوفر', 'error');
+    if (requiresSize && selectedSize && !isProductVariantAvailable(product, selectedColor.id, selectedSize)) {
+      setSelectionError('عذراً، هذا اللون والمقاس غير متوفر حالياً ولا يمكن طلبه أو حجزه.');
+      showToast('اللون والمقاس المحددان غير متوفرين', 'error');
+      return false;
+    }
+    if (!requiresSize && !isProductVariantAvailable(product, selectedColor.id)) {
+      setSelectionError('عذراً، اللون المحدد غير متوفر حالياً ولا يمكن طلبه أو حجزه.');
+      showToast('اللون المحدد غير متوفر حالياً', 'error');
       return false;
     }
     setSelectionError('');
@@ -89,6 +94,11 @@ export const ProductDetailsPage: React.FC = () => {
   const handleOrderNow = () => {
     if (!validateSelection() || !selectedColor) return;
     addToCart(product, selectedColor, selectedSize || undefined, 1);
+    if (!user) {
+      showToast('يرجى تسجيل الدخول أو إنشاء حساب لإتمام الطلب — ستعود تلقائياً لإكمال طلبك', 'info');
+      navigate(`/login?redirect=${encodeURIComponent('/checkout')}`);
+      return;
+    }
     navigate('/checkout');
   };
 
@@ -103,7 +113,13 @@ export const ProductDetailsPage: React.FC = () => {
       colorId: selectedColor.id,
       ...(selectedSize ? { size: selectedSize } : {}),
     });
-    navigate(`/reserve/${product.id}?${params.toString()}`);
+    const reservePath = `/reserve/${product.id}?${params.toString()}`;
+    if (!user) {
+      showToast('يرجى تسجيل الدخول أو إنشاء حساب لتثبيت الحجز — ستعود تلقائياً لنفس المنتج', 'info');
+      navigate(`/login?redirect=${encodeURIComponent(reservePath)}`);
+      return;
+    }
+    navigate(reservePath);
   };
 
   return (

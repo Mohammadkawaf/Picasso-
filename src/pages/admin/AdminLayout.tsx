@@ -15,6 +15,10 @@ import {
   FileCheck2,
   Wallet,
   AlertTriangle,
+  Lock,
+  Loader2,
+  ShieldCheck,
+  Bell,
 } from 'lucide-react';
 import { AdminRole } from '../../types';
 import { PicassoLogo } from '../../components/common/PicassoLogo';
@@ -29,20 +33,78 @@ const NAV_ITEMS = [
   { to: '/admin/transfers', label: 'مراجعة التحويلات', icon: FileCheck2, end: false, managerOnly: false },
   { to: '/admin/reservations', label: 'إدارة الحجوزات', icon: CalendarClock, end: false, managerOnly: false },
   { to: '/admin/customers', label: 'إدارة العملاء', icon: Users, end: false, managerOnly: false },
-  { to: '/admin/payment-settings', label: 'إعدادات شام كاش', icon: Wallet, end: false, managerOnly: true },
+  { to: '/admin/payment-settings', label: 'إعدادات المتجر وشام كاش', icon: Wallet, end: false, managerOnly: true },
   { to: '/admin/staff', label: 'إدارة المشرفين', icon: Shield, end: false, managerOnly: true },
 ];
 
 export const AdminLayout: React.FC = () => {
-  const { isShamCashReady, isSupabaseEnabled, staffRole } = useStore();
+  const {
+    isShamCashReady,
+    isSupabaseEnabled,
+    isAuthLoading,
+    canAccessAdmin,
+    staffRole,
+    user,
+    notifications,
+    markNotificationRead,
+  } = useStore();
   const [demoRole, setDemoRole] = useState<AdminRole>('manager');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const unreadCount = notifications.filter((n) => !n.isRead).length;
+
+  if (isSupabaseEnabled && isAuthLoading) {
+    return (
+      <div className="min-h-dvh bg-[#08080A] text-[#FAF8F5] flex items-center justify-center p-6">
+        <div className="text-center space-y-3">
+          <Loader2 className="w-8 h-8 text-[#D4AF37] animate-spin mx-auto" />
+          <p className="text-sm text-[#B5B0A6]">جاري التحقق من صلاحيات الدخول...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (isSupabaseEnabled && !canAccessAdmin) {
+    return (
+      <div className="min-h-dvh bg-[#08080A] text-[#FAF8F5] flex items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-2xl bg-[#121216] border border-[#D4AF37]/30 p-8 text-center space-y-4">
+          <div className="w-14 h-14 rounded-2xl bg-[#D4AF37]/10 border border-[#D4AF37]/30 flex items-center justify-center mx-auto">
+            <Lock className="w-7 h-7 text-[#D4AF37]" />
+          </div>
+          <h1 className="text-xl font-bold text-[#FAF8F5]">الدخول مقتصر على الإدارة</h1>
+          <p className="text-sm text-[#B5B0A6] leading-relaxed">
+            {user
+              ? 'هذا الحساب لا يملك صلاحيات إدارية للوصول إلى لوحة تحكم PICASSO.'
+              : 'يرجى تسجيل الدخول بحساب مدير أو مشرف معتمد للوصول إلى لوحة التحكم.'}
+          </p>
+          <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
+            {!user && (
+              <Link
+                to="/login"
+                className="min-h-[44px] px-6 rounded-xl bg-[#D4AF37] text-[#0A0A0C] text-sm font-bold inline-flex items-center justify-center hover:bg-[#E5C76B] transition-colors"
+              >
+                تسجيل الدخول
+              </Link>
+            )}
+            <Link
+              to="/"
+              className="min-h-[44px] px-6 rounded-xl bg-[#19191F] border border-white/10 text-sm font-medium text-[#FAF8F5] inline-flex items-center justify-center hover:border-[#D4AF37] transition-colors"
+            >
+              العودة إلى المتجر
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const role: AdminRole = isSupabaseEnabled && staffRole ? staffRole : demoRole;
   const setRole = (next: AdminRole) => {
     if (isSupabaseEnabled && staffRole) return;
     setDemoRole(next);
   };
+
+  const visibleNavItems = NAV_ITEMS.filter((item) => !item.managerOnly || role === 'manager');
 
   return (
     <div className="min-h-dvh bg-[#08080A] text-[#FAF8F5] flex flex-col lg:flex-row">
@@ -54,7 +116,7 @@ export const AdminLayout: React.FC = () => {
         </div>
 
         <nav className="flex-1 p-4 space-y-1 overflow-y-auto" aria-label="قائمة لوحة التحكم">
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             return (
               <NavLink
@@ -73,9 +135,6 @@ export const AdminLayout: React.FC = () => {
                   <Icon className="w-4 h-4 shrink-0" />
                   <span className="truncate">{item.label}</span>
                 </span>
-                {item.managerOnly && role !== 'manager' && (
-                  <span className="text-[10px] opacity-75">مقيد</span>
-                )}
               </NavLink>
             );
           })}
@@ -112,7 +171,7 @@ export const AdminLayout: React.FC = () => {
               </button>
             </div>
             <nav className="flex-1 p-4 space-y-1 overflow-y-auto">
-              {NAV_ITEMS.map((item) => {
+              {visibleNavItems.map((item) => {
                 const Icon = item.icon;
                 return (
                   <NavLink
@@ -165,33 +224,126 @@ export const AdminLayout: React.FC = () => {
             </span>
           </div>
 
-          {/* Role Switcher to demonstrate Manager vs Supervisor permissions */}
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="hidden sm:inline text-xs text-[#B5B0A6]">الصلاحية الحالية:</span>
-            <div className="inline-flex p-1 rounded-xl bg-[#16161B] border border-white/[0.08]">
+          <div className="flex items-center gap-2.5 shrink-0">
+            {/* Staff Notifications Bell */}
+            <div className="relative">
               <button
                 type="button"
-                onClick={() => setRole('manager')}
-                className={`min-h-[36px] px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                  role === 'manager'
-                    ? 'bg-[#D4AF37] text-[#0A0A0C] font-bold'
-                    : 'text-[#B5B0A6] hover:text-white'
-                }`}
+                onClick={() => setNotifOpen((prev) => !prev)}
+                aria-label="إشعارات الطلبات والتحويلات"
+                className="relative min-h-[38px] min-w-[38px] rounded-xl bg-[#16161B] border border-white/10 flex items-center justify-center text-[#FAF8F5] hover:border-[#D4AF37]/50 transition-colors"
               >
-                مدير عام
+                <Bell className="w-4 h-4 text-[#D4AF37]" />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-1 -left-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#D4AF37] text-[#0A0A0C] text-[10px] font-bold flex items-center justify-center tabular-nums">
+                    {unreadCount}
+                  </span>
+                )}
               </button>
-              <button
-                type="button"
-                onClick={() => setRole('supervisor')}
-                className={`min-h-[36px] px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                  role === 'supervisor'
-                    ? 'bg-[#D4AF37] text-[#0A0A0C] font-bold'
-                    : 'text-[#B5B0A6] hover:text-white'
-                }`}
-              >
-                مشرف
-              </button>
+
+              {notifOpen && (
+                <div className="absolute left-0 mt-2 w-80 max-w-[90vw] rounded-2xl bg-[#121216] border border-[#D4AF37]/30 shadow-2xl z-50 overflow-hidden">
+                  <div className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between">
+                    <span className="text-xs font-bold text-[#FAF8F5]">
+                      إشعارات الإدارة ({unreadCount} غير مقروء)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setNotifOpen(false)}
+                      className="text-xs text-[#7C776E] hover:text-white"
+                    >
+                      إغلاق
+                    </button>
+                  </div>
+                  <div className="max-h-72 overflow-y-auto divide-y divide-white/[0.06]">
+                    {notifications.length === 0 ? (
+                      <p className="p-4 text-xs text-[#B5B0A6] text-center">
+                        لا توجد إشعارات جديدة حالياً.
+                      </p>
+                    ) : (
+                      notifications.slice(0, 10).map((notif) => (
+                        <div
+                          key={notif.id}
+                          className={`p-3.5 text-xs space-y-1 ${
+                            notif.isRead ? 'opacity-65' : 'bg-[#D4AF37]/[0.05]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-[#FAF8F5]">{notif.title}</span>
+                            {!notif.isRead && (
+                              <button
+                                type="button"
+                                onClick={() => markNotificationRead(notif.id)}
+                                className="text-[10px] text-[#D4AF37] hover:underline shrink-0"
+                              >
+                                تعليم كمقروء
+                              </button>
+                            )}
+                          </div>
+                          <p className="text-[#B5B0A6] leading-relaxed">{notif.body}</p>
+                          <div className="flex items-center justify-between pt-1 text-[10px] text-[#7C776E]">
+                            <span dir="ltr" className="tabular-nums">
+                              {notif.createdAt}
+                            </span>
+                            <Link
+                              to={
+                                notif.type === 'transfer_proof'
+                                  ? '/admin/transfers'
+                                  : '/admin/orders'
+                              }
+                              onClick={() => {
+                                if (!notif.isRead) markNotificationRead(notif.id);
+                                setNotifOpen(false);
+                              }}
+                              className="text-[#D4AF37] hover:underline"
+                            >
+                              مراجعة الآن
+                            </Link>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
+
+            {isSupabaseEnabled && staffRole ? (
+              <div className="inline-flex items-center gap-2 px-3.5 min-h-[38px] rounded-xl bg-[#16161B] border border-[#D4AF37]/30 text-xs shrink-0">
+                <ShieldCheck className="w-4 h-4 text-[#D4AF37]" />
+                <span className="font-bold text-[#D4AF37]">
+                  {role === 'manager' ? 'مدير عام — صلاحيات كاملة' : 'مشرف — صلاحيات محدودة'}
+                </span>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="hidden sm:inline text-xs text-[#B5B0A6]">الصلاحية الحالية:</span>
+                <div className="inline-flex p-1 rounded-xl bg-[#16161B] border border-white/[0.08]">
+                  <button
+                    type="button"
+                    onClick={() => setRole('manager')}
+                    className={`min-h-[36px] px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                      role === 'manager'
+                        ? 'bg-[#D4AF37] text-[#0A0A0C] font-bold'
+                        : 'text-[#B5B0A6] hover:text-white'
+                    }`}
+                  >
+                    مدير عام
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRole('supervisor')}
+                    className={`min-h-[36px] px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                      role === 'supervisor'
+                        ? 'bg-[#D4AF37] text-[#0A0A0C] font-bold'
+                        : 'text-[#B5B0A6] hover:text-white'
+                    }`}
+                  >
+                    مشرف
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </header>
 
@@ -204,12 +356,14 @@ export const AdminLayout: React.FC = () => {
                   لم يتم إعداد معلومات حساب شام كاش بعد — لن تظهر بيانات التحويل للعملاء حتى يتم حفظها.
                 </span>
               </div>
-              <Link
-                to="/admin/payment-settings"
-                className="font-bold text-[#D4AF37] hover:underline whitespace-nowrap"
-              >
-                إعداد الحساب الآن
-              </Link>
+              {role === 'manager' && (
+                <Link
+                  to="/admin/payment-settings"
+                  className="font-bold text-[#D4AF37] hover:underline whitespace-nowrap"
+                >
+                  إعداد الحساب الآن
+                </Link>
+              )}
             </div>
           )}
           <Outlet context={{ role }} />

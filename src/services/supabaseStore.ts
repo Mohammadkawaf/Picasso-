@@ -1,5 +1,6 @@
 import { supabase } from '../lib/supabase';
 import {
+  AdminNotification,
   AdminRole,
   AdminStaffMember,
   CartItem,
@@ -48,7 +49,7 @@ const DB_TO_UI_RES_STATUS: Record<string, ReservationStatus> = {
   active: 'active',
   ready_for_pickup: 'confirmed',
   completed: 'completed',
-  expired: 'cancelled',
+  expired: 'expired',
   cancelled: 'cancelled',
 };
 
@@ -56,6 +57,7 @@ const UI_TO_DB_RES_STATUS: Record<ReservationStatus, string> = {
   active: 'active',
   confirmed: 'ready_for_pickup',
   completed: 'completed',
+  expired: 'expired',
   cancelled: 'cancelled',
 };
 
@@ -125,6 +127,27 @@ export async function uploadDataUrlToBucket(
 
   const { data: pubData } = supabase.storage.from(bucket).getPublicUrl(storagePath);
   return { storagePath, publicUrl: pubData.publicUrl };
+}
+
+export async function fetchServerNowFromDb(): Promise<number | null> {
+  if (!supabase) return null;
+  try {
+    const { data, error } = await supabase.rpc('get_server_now');
+    if (error || !data) return null;
+    const ms = new Date(String(data)).getTime();
+    return Number.isNaN(ms) ? null : ms;
+  } catch {
+    return null;
+  }
+}
+
+export async function releaseExpiredReservationsInDb(): Promise<void> {
+  if (!supabase) return;
+  try {
+    await supabase.rpc('release_expired_reservations');
+  } catch {
+    // Graceful no-op if function hasn't been granted yet
+  }
 }
 
 export function resolveVariantForSelection(
@@ -289,17 +312,21 @@ export async function fetchProfileFromDb(userId: string): Promise<UserProfile | 
   };
 }
 
-export async function updateProfileInDb(userId: string, updates: Partial<UserProfile>): Promise<void> {
+export async function updateProfileInDb(
+  userId: string,
+  updates: Partial<UserProfile>,
+  fallbackEmail = ''
+): Promise<void> {
   if (!supabase) return;
-  const { error } = await supabase
-    .from('profiles')
-    .update({
-      ...(updates.fullName !== undefined ? { full_name: updates.fullName } : {}),
-      ...(updates.phone !== undefined ? { phone: updates.phone } : {}),
-      ...(updates.city !== undefined ? { city: updates.city } : {}),
-      ...(updates.address !== undefined ? { address: updates.address } : {}),
-    })
-    .eq('id', userId);
+  const payload: Record<string, unknown> = {
+    id: userId,
+    ...(fallbackEmail ? { email: fallbackEmail } : {}),
+    ...(updates.fullName !== undefined ? { full_name: updates.fullName } : {}),
+    ...(updates.phone !== undefined ? { phone: updates.phone } : {}),
+    ...(updates.city !== undefined ? { city: updates.city } : {}),
+    ...(updates.address !== undefined ? { address: updates.address } : {}),
+  };
+  const { error } = await supabase.from('profiles').upsert(payload, { onConflict: 'id' });
 
   if (error) throw new Error(error.message);
 }
@@ -473,6 +500,7 @@ export async function createOrderInDb(payload: {
   address: string;
   notes?: string;
   items: CartItem[];
+  reservationId?: string;
 }): Promise<Order> {
   if (!supabase) throw new Error('Supabase غير مهيأ');
   await ensureSupabaseSession();
@@ -492,7 +520,7 @@ export async function createOrderInDb(payload: {
     p_address: payload.address,
     p_notes: payload.notes || '',
     p_items: rpcItems,
-    p_reservation_id: null,
+    p_reservation_id: payload.reservationId || null,
   });
 
   if (error || !data) {
@@ -749,6 +777,45 @@ export async function createProductInDb(product: Product): Promise<void> {
   if (error) throw new Error(error.message);
 }
 
+export async function updateProductInDb(product: Product): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  let imageUrl = product.images[0] || '';
+  let storagePath = '';
+  if (imageUrl.startsWith('data:')) {
+    const uploaded = await uploadDataUrlToBucket('product-images', 'catalog', imageUrl);
+    imageUrl = uploaded.publicUrl;
+    storagePath = uploaded.storagePath;
+  }
+
+  const { error } = await supabase.rpc('admin_update_product', {
+    p_product_id: product.id,
+    p_category_id: product.categoryId,
+    p_name: product.name,
+    p_description: product.description,
+    p_price: product.price,
+    p_old_price: product.oldPrice ?? null,
+    p_material: product.material ?? null,
+    p_image_url: imageUrl || null,
+    p_image_storage_path: storagePath || null,
+  });
+
+  if (error) {
+    // Fallback direct update under manager RLS if RPC wasn't applied yet
+    const { error: fallbackErr } = await supabase
+      .from('products')
+      .update({
+        category_id: product.categoryId,
+        name: product.name,
+        description: product.description,
+        price: product.price,
+        old_price: product.oldPrice ?? null,
+        material: product.material || '',
+      })
+      .eq('id', product.id);
+    if (fallbackErr) throw new Error(fallbackErr.message);
+  }
+}
+
 export async function adjustProductStockInDb(productId: string, delta: number): Promise<void> {
   if (!supabase) throw new Error('Supabase غير مهيأ');
   const { error } = await supabase.rpc('admin_adjust_product_stock', {
@@ -762,6 +829,33 @@ export async function deleteProductInDb(productId: string): Promise<void> {
   if (!supabase) throw new Error('Supabase غير مهيأ');
   const { error } = await supabase.from('products').delete().eq('id', productId);
   if (error) throw new Error(error.message);
+}
+
+export async function fetchStaffNotificationsFromDb(): Promise<AdminNotification[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('notifications')
+    .select('id, type, title, body, reference_type, reference_id, is_read, created_at')
+    .not('target_staff_role', 'is', null)
+    .order('created_at', { ascending: false })
+    .limit(20);
+
+  if (error || !data) return [];
+  return data.map((row) => ({
+    id: String(row.id),
+    type: String(row.type),
+    title: String(row.title),
+    body: String(row.body),
+    referenceType: row.reference_type ? String(row.reference_type) : undefined,
+    referenceId: row.reference_id ? String(row.reference_id) : undefined,
+    isRead: Boolean(row.is_read),
+    createdAt: formatDbTimestamp(String(row.created_at)),
+  }));
+}
+
+export async function markStaffNotificationReadInDb(id: string): Promise<void> {
+  if (!supabase) return;
+  await supabase.from('notifications').update({ is_read: true }).eq('id', id);
 }
 
 export async function fetchCustomersForAdmin(): Promise<CustomerSummary[]> {

@@ -5,7 +5,7 @@ import { PicassoLogo } from '../common/PicassoLogo';
 import { useStore } from '../../context/StoreContext';
 
 export const Navbar: React.FC = () => {
-  const { cart, favorites, categories, user, setIsCartOpen } = useStore();
+  const { cart, favorites, categories, user, canAccessAdmin, setIsCartOpen } = useStore();
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -325,13 +325,15 @@ export const Navbar: React.FC = () => {
                 >
                   حجوزاتي
                 </Link>
-                <Link
-                  to="/admin"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="flex items-center min-h-[44px] px-3 rounded-lg text-sm text-[#D4AF37] hover:bg-white/[0.05]"
-                >
-                  لوحة تحكم الإدارة
-                </Link>
+                {canAccessAdmin && (
+                  <Link
+                    to="/admin"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="flex items-center min-h-[44px] px-3 rounded-lg text-sm text-[#D4AF37] hover:bg-white/[0.05]"
+                  >
+                    لوحة تحكم الإدارة
+                  </Link>
+                )}
               </div>
             </div>
           </aside>

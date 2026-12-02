@@ -11,10 +11,14 @@ import {
   MapPin,
   ArrowRight,
   ShieldCheck,
+  Package,
+  Truck,
+  XCircle,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { formatSYP } from '../../utils/currency';
 import { ShamCashLogo } from '../../components/common/ShamCashLogo';
+import { SafeImage } from '../../components/common/SafeImage';
 import { STORE_OFFICIAL_ADDRESS, canSubmitTransferProof } from '../../config/storeConfig';
 
 export const OrderPaymentPage: React.FC = () => {
@@ -36,6 +40,7 @@ export const OrderPaymentPage: React.FC = () => {
   const latestProof = relatedProofs[0];
 
   const [copied, setCopied] = useState(false);
+  const [copiedAll, setCopiedAll] = useState(false);
   const [receiptImage, setReceiptImage] = useState('');
   const [senderName, setSenderName] = useState('');
   const [senderPhone, setSenderPhone] = useState('');
@@ -66,17 +71,12 @@ export const OrderPaymentPage: React.FC = () => {
     senderPhone,
   });
 
-  const handleCopyAccount = async () => {
-    if (!shamCashSettings.accountNumber) return;
+  const copyTextWithFallback = async (text: string) => {
     try {
-      await navigator.clipboard.writeText(shamCashSettings.accountNumber);
-      setCopied(true);
-      showToast('تم نسخ رقم حساب شام كاش', 'success');
-      setTimeout(() => setCopied(false), 2200);
+      await navigator.clipboard.writeText(text);
     } catch {
-      // Fallback for restricted WebViews
       const el = document.createElement('textarea');
-      el.value = shamCashSettings.accountNumber;
+      el.value = text;
       el.setAttribute('readonly', '');
       el.style.position = 'absolute';
       el.style.left = '-9999px';
@@ -84,10 +84,30 @@ export const OrderPaymentPage: React.FC = () => {
       el.select();
       document.execCommand('copy');
       document.body.removeChild(el);
-      setCopied(true);
-      showToast('تم نسخ رقم حساب شام كاش', 'success');
-      setTimeout(() => setCopied(false), 2200);
     }
+  };
+
+  const handleCopyAccount = async () => {
+    if (!shamCashSettings.accountNumber) return;
+    await copyTextWithFallback(shamCashSettings.accountNumber);
+    setCopied(true);
+    showToast('تم نسخ رقم حساب شام كاش', 'success');
+    setTimeout(() => setCopied(false), 2200);
+  };
+
+  const handleCopyPaymentInfo = async () => {
+    if (!shamCashSettings.accountNumber) return;
+    const summary = [
+      `متجر PICASSO – بيكاسو`,
+      `اسم صاحب حساب شام كاش: ${shamCashSettings.accountHolderName}`,
+      `رقم حساب شام كاش: ${shamCashSettings.accountNumber}`,
+      `المبلغ المطلوب: ${formatSYP(order.totalAmount)}`,
+      `رقم الطلب المرجعي: ${order.orderNumber}`,
+    ].join('\n');
+    await copyTextWithFallback(summary);
+    setCopiedAll(true);
+    showToast('تم نسخ كامل معلومات الدفع بنجاح', 'success');
+    setTimeout(() => setCopiedAll(false), 2200);
   };
 
   const handleReceiptSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -259,6 +279,65 @@ export const OrderPaymentPage: React.FC = () => {
         </div>
       )}
 
+      {/* Status: Confirmed */}
+      {order.status === 'confirmed' && (
+        <div className="bg-[#121216] border border-[#D4AF37]/35 rounded-2xl p-6 sm:p-8 space-y-3">
+          <div className="flex items-center gap-3">
+            <Package className="w-8 h-8 text-[#D4AF37] shrink-0" />
+            <div>
+              <h2 className="text-lg font-bold text-[#FAF8F5]">تم تجهيز الطلب وتأكيده</h2>
+              <p className="text-xs text-[#D4AF37] mt-0.5">حالة الطلب: مؤكد</p>
+            </div>
+          </div>
+          <p className="text-sm text-[#B5B0A6] leading-relaxed">
+            طلبكِ مؤكد وجاهز للتسليم في <strong className="text-[#FAF8F5]">{STORE_OFFICIAL_ADDRESS}</strong>.
+          </p>
+        </div>
+      )}
+
+      {/* Status: Shipping / Ready for pickup */}
+      {order.status === 'shipping' && (
+        <div className="bg-[#121216] border border-sky-400/35 rounded-2xl p-6 sm:p-8 space-y-3">
+          <div className="flex items-center gap-3">
+            <Truck className="w-8 h-8 text-sky-300 shrink-0" />
+            <div>
+              <h2 className="text-lg font-bold text-[#FAF8F5]">الطلب قيد التسليم / جاهز للاستلام</h2>
+              <p className="text-xs text-sky-300 mt-0.5">حالة الطلب: قيد التوصيل</p>
+            </div>
+          </div>
+          <p className="text-sm text-[#B5B0A6] leading-relaxed">
+            عنوان الاستلام المعتمد: <strong className="text-[#FAF8F5]">{STORE_OFFICIAL_ADDRESS}</strong>.
+          </p>
+        </div>
+      )}
+
+      {/* Status: Delivered */}
+      {order.status === 'delivered' && (
+        <div className="bg-[#121216] border border-emerald-500/35 rounded-2xl p-6 sm:p-8 space-y-3">
+          <div className="flex items-center gap-3">
+            <CheckCircle2 className="w-8 h-8 text-emerald-400 shrink-0" />
+            <div>
+              <h2 className="text-lg font-bold text-[#FAF8F5]">تم تسليم الطلب بنجاح</h2>
+              <p className="text-xs text-emerald-300 mt-0.5">حالة الطلب: مكتمل ومسلّم</p>
+            </div>
+          </div>
+          <p className="text-sm text-[#B5B0A6]">شكراً لتسوقكِ من متجر PICASSO.</p>
+        </div>
+      )}
+
+      {/* Status: Cancelled */}
+      {order.status === 'cancelled' && (
+        <div className="bg-red-500/10 border border-red-500/30 rounded-2xl p-6 space-y-2">
+          <div className="flex items-center gap-2 text-red-300 font-bold text-base">
+            <XCircle className="w-6 h-6 shrink-0" />
+            <span>تم إلغاء هذا الطلب</span>
+          </div>
+          <p className="text-xs text-red-200/80">
+            لأي استفسار حول هذا الطلب يمكنكِ التواصل مع إدارة المتجر مباشرة.
+          </p>
+        </div>
+      )}
+
       {/* Status: Rejected Proof Alert */}
       {order.status === 'payment_rejected' && (
         <div className="bg-red-500/10 border border-red-500/30 rounded-2xl p-5 space-y-2">
@@ -273,6 +352,70 @@ export const OrderPaymentPage: React.FC = () => {
           )}
         </div>
       )}
+
+      {/* Full Order Details Card */}
+      <section className="bg-[#121216] border border-white/[0.08] rounded-2xl p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/[0.06]">
+          <h2 className="text-base font-bold text-[#FAF8F5]">تفاصيل الطلب والمنتجات</h2>
+          <span className="text-xs text-[#B5B0A6] tabular-nums" dir="ltr">
+            {order.createdAt}
+          </span>
+        </div>
+
+        <div className="space-y-3">
+          {order.items.map((item, idx) => (
+            <div
+              key={`${order.id}-detail-${idx}`}
+              className="flex items-center gap-3.5 pb-3 border-b border-white/[0.04] last:border-b-0 last:pb-0"
+            >
+              <div className="w-16 h-14 rounded-xl overflow-hidden bg-[#19191F] shrink-0">
+                <SafeImage
+                  src={item.image}
+                  alt={item.productName}
+                  className="w-full h-full object-cover"
+                />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-semibold text-[#FAF8F5] truncate">{item.productName}</p>
+                <p className="text-xs text-[#B5B0A6]">
+                  اللون: {item.colorName}
+                  {item.size ? ` · المقاس: ${item.size}` : ''} · الكمية: {item.quantity}
+                </p>
+              </div>
+              <div className="text-left shrink-0">
+                <span className="text-xs font-bold text-[#D4AF37] tabular-nums">
+                  {formatSYP(item.unitPrice * item.quantity)}
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="pt-3 border-t border-white/[0.06] grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-[#B5B0A6]">
+          <div>
+            <p>
+              العميلة: <span className="text-[#FAF8F5] font-medium">{order.customerName}</span>
+            </p>
+            <p>
+              رقم الهاتف:{' '}
+              <span className="text-[#FAF8F5] tabular-nums" dir="ltr">
+                {order.customerPhone}
+              </span>
+            </p>
+          </div>
+          <div className="sm:text-left space-y-1">
+            <p>
+              موقع الاستلام: <span className="text-[#FAF8F5]">{order.address || STORE_OFFICIAL_ADDRESS}</span>
+            </p>
+            <p>
+              الإجمالي المطلوب:{' '}
+              <span className="text-sm font-bold text-[#D4AF37] tabular-nums">
+                {formatSYP(order.totalAmount)}
+              </span>
+            </p>
+          </div>
+        </div>
+      </section>
 
       {/* ShamCash Payment Information & Transfer Proof Form */}
       {showPaymentForm && (
@@ -329,23 +472,43 @@ export const OrderPaymentPage: React.FC = () => {
                       </span>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={handleCopyAccount}
-                      className="min-h-[44px] px-4 rounded-xl bg-[#19191F] border border-[#D4AF37]/40 text-xs font-semibold text-[#FAF8F5] inline-flex items-center gap-2 hover:border-[#D4AF37] transition-colors"
-                    >
-                      {copied ? (
-                        <>
-                          <Check className="w-4 h-4 text-emerald-400" />
-                          <span>تم النسخ</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-4 h-4 text-[#D4AF37]" />
-                          <span>نسخ رقم الحساب</span>
-                        </>
-                      )}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleCopyAccount}
+                        className="min-h-[42px] px-3.5 rounded-xl bg-[#19191F] border border-[#D4AF37]/40 text-xs font-semibold text-[#FAF8F5] inline-flex items-center gap-1.5 hover:border-[#D4AF37] transition-colors"
+                      >
+                        {copied ? (
+                          <>
+                            <Check className="w-4 h-4 text-emerald-400" />
+                            <span>تم النسخ</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-4 h-4 text-[#D4AF37]" />
+                            <span>نسخ رقم الحساب</span>
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleCopyPaymentInfo}
+                        className="min-h-[42px] px-3.5 rounded-xl bg-[#19191F] border border-white/15 text-xs font-semibold text-[#B5B0A6] inline-flex items-center gap-1.5 hover:border-[#D4AF37] hover:text-[#FAF8F5] transition-colors"
+                      >
+                        {copiedAll ? (
+                          <>
+                            <Check className="w-4 h-4 text-emerald-400" />
+                            <span>تم نسخ المعلومات</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-4 h-4 text-[#D4AF37]" />
+                            <span>نسخ معلومات الدفع</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
 
                   {shamCashSettings.qrCodeImage && (
@@ -490,7 +653,7 @@ export const OrderPaymentPage: React.FC = () => {
                       : 'bg-[#19191F] text-[#7C776E] border border-white/10 cursor-not-allowed'
                   }`}
                 >
-                  إرسال إثبات التحويل
+                  تأكيد أنني حولت المبلغ وإرسال الإثبات
                 </button>
               </form>
             )}
@@ -500,3 +663,4 @@ export const OrderPaymentPage: React.FC = () => {
     </div>
   );
 };
+

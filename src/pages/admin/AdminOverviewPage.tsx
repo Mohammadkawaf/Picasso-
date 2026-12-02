@@ -7,6 +7,7 @@ import {
   TrendingUp,
   AlertTriangle,
   ShieldCheck,
+  Bell,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { formatSYP } from '../../utils/currency';
@@ -14,7 +15,7 @@ import { AdminRole } from '../../types';
 
 export const AdminOverviewPage: React.FC = () => {
   const { role } = useOutletContext<{ role: AdminRole }>();
-  const { products, orders, reservations, transferProofs } = useStore();
+  const { products, orders, reservations, transferProofs, notifications, markNotificationRead } = useStore();
 
   const totalSales = orders
     .filter((o) => o.status !== 'cancelled')
@@ -37,7 +38,7 @@ export const AdminOverviewPage: React.FC = () => {
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-[#FAF8F5]">لوحة الإحصائيات</h1>
           <p className="text-xs sm:text-sm text-[#B5B0A6] mt-1">
-            نظرة عامة على أداء متجر بيكاسو والطلبات والحجوزات (بيانات تجريبية للمرحلة الأولى).
+            نظرة عامة فورية على أداء متجر بيكاسو والطلبات والحجوزات والتحويلات.
           </p>
         </div>
 
@@ -170,6 +171,53 @@ export const AdminOverviewPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Staff Notifications Overview */}
+      {notifications.length > 0 && (
+        <div className="bg-[#121216] border border-[#D4AF37]/25 rounded-2xl p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-bold text-[#FAF8F5] flex items-center gap-2">
+              <Bell className="w-4 h-4 text-[#D4AF37]" />
+              <span>أحدث التنبيهات الإدارية</span>
+            </h2>
+            <span className="text-xs text-[#D4AF37] tabular-nums">
+              {notifications.filter((n) => !n.isRead).length} غير مقروء
+            </span>
+          </div>
+          <div className="divide-y divide-white/[0.06]">
+            {notifications.slice(0, 5).map((notif) => (
+              <div
+                key={notif.id}
+                className="py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+              >
+                <div className="min-w-0">
+                  <p className={`font-semibold ${notif.isRead ? 'text-[#B5B0A6]' : 'text-[#FAF8F5]'}`}>
+                    {notif.title}
+                  </p>
+                  <p className="text-[#7C776E]">{notif.body}</p>
+                </div>
+                <div className="flex items-center gap-3 shrink-0">
+                  {!notif.isRead && (
+                    <button
+                      type="button"
+                      onClick={() => markNotificationRead(notif.id)}
+                      className="text-[#D4AF37] hover:underline"
+                    >
+                      تمت القراءة
+                    </button>
+                  )}
+                  <Link
+                    to={notif.type === 'transfer_proof' ? '/admin/transfers' : '/admin/orders'}
+                    className="text-[#FAF8F5] hover:text-[#D4AF37]"
+                  >
+                    فتح
+                  </Link>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

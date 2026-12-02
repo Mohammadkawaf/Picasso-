@@ -6,7 +6,7 @@ import { useStore } from '../../context/StoreContext';
 import { STORE_OFFICIAL_ADDRESS } from '../../config/storeConfig';
 
 export const Footer: React.FC = () => {
-  const { categories } = useStore();
+  const { categories, canAccessAdmin } = useStore();
   const shoeCategories = categories.filter((c) => c.group === 'shoes');
   const bagCategories = categories.filter((c) => c.group === 'bags');
 
@@ -20,15 +20,17 @@ export const Footer: React.FC = () => {
             <p className="text-sm text-[#B5B0A6] leading-relaxed">
               دار متخصصة في الأحذية والحقائب النسائية الفاخرة. نصمم وننتقي قطعاً تجمع بين الحرفية العالية والأناقة العصرية لتبدأ أناقتكِ من أدق التفاصيل.
             </p>
-            <div className="pt-2">
-              <Link
-                to="/admin"
-                className="inline-flex items-center gap-2 text-xs font-medium text-[#D4AF37] hover:text-[#E5C76B] transition-colors"
-              >
-                <ShieldCheck className="w-4 h-4" />
-                <span>الدخول إلى لوحة تحكم الإدارة</span>
-              </Link>
-            </div>
+            {canAccessAdmin && (
+              <div className="pt-2">
+                <Link
+                  to="/admin"
+                  className="inline-flex items-center gap-2 text-xs font-medium text-[#D4AF37] hover:text-[#E5C76B] transition-colors"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>الدخول إلى لوحة تحكم الإدارة</span>
+                </Link>
+              </div>
+            )}
           </div>
 
           {/* Shoes Categories */}

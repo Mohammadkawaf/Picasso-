@@ -8,10 +8,12 @@ import { SafeImage } from '../common/SafeImage';
 export const CartDrawer: React.FC = () => {
   const {
     cart,
+    user,
     isCartOpen,
     setIsCartOpen,
     updateCartQuantity,
     removeFromCart,
+    showToast,
   } = useStore();
   const navigate = useNavigate();
 
@@ -151,6 +153,11 @@ export const CartDrawer: React.FC = () => {
               type="button"
               onClick={() => {
                 setIsCartOpen(false);
+                if (!user) {
+                  showToast('يرجى تسجيل الدخول أو إنشاء حساب لإتمام الطلب', 'info');
+                  navigate(`/login?redirect=${encodeURIComponent('/checkout')}`);
+                  return;
+                }
                 navigate('/checkout');
               }}
               className="w-full min-h-[48px] rounded-xl bg-[#D4AF37] text-[#0A0A0C] text-sm font-bold hover:bg-[#E5C76B] active:scale-[0.99] transition-all"

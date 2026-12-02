@@ -774,6 +774,16 @@ BEGIN
     UPDATE public.reservations SET status = 'completed', released_at = now() WHERE id = p_reservation_id;
   END IF;
 
+  INSERT INTO public.notifications (target_staff_role, type, title, body, reference_type, reference_id)
+  VALUES (
+    'supervisor',
+    'new_order',
+    'طلب جديد مسجل في المتجر',
+    'تم إنشاء طلب جديد برقم ' || v_order.order_number || ' بقيمة ' || v_total::text || ' ل.س.',
+    'order',
+    v_order.id
+  );
+
   RETURN v_order;
 END;
 $$;
@@ -1165,6 +1175,75 @@ BEGIN
 END;
 $$;
 
+-- توقيت الخادم الرسمي لحساب انتهاء الحجز (24 ساعة) ومنع التلاعب بساعة الجهاز
+CREATE OR REPLACE FUNCTION public.get_server_now()
+RETURNS timestamptz
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT now();
+$$;
+
+GRANT EXECUTE ON FUNCTION public.get_server_now() TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.release_expired_reservations() TO anon, authenticated;
+
+-- تعديل منتج من لوحة المدير العام
+CREATE OR REPLACE FUNCTION public.admin_update_product(
+  p_product_id uuid,
+  p_category_id uuid,
+  p_name text,
+  p_description text,
+  p_price bigint,
+  p_old_price bigint DEFAULT NULL,
+  p_material text DEFAULT NULL,
+  p_image_url text DEFAULT NULL,
+  p_image_storage_path text DEFAULT NULL
+)
+RETURNS public.products
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_product public.products;
+BEGIN
+  IF NOT public.is_manager() THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  UPDATE public.products
+  SET
+    category_id = COALESCE(p_category_id, category_id),
+    name = COALESCE(NULLIF(trim(p_name), ''), name),
+    description = COALESCE(trim(p_description), description),
+    price = COALESCE(p_price, price),
+    old_price = p_old_price,
+    material = COALESCE(trim(p_material), material)
+  WHERE id = p_product_id
+  RETURNING * INTO v_product;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Product not found';
+  END IF;
+
+  IF p_image_url IS NOT NULL AND char_length(trim(p_image_url)) > 0 THEN
+    UPDATE public.product_images
+    SET
+      public_url = trim(p_image_url),
+      storage_path = COALESCE(p_image_storage_path, storage_path)
+    WHERE product_id = p_product_id AND is_primary = true;
+  END IF;
+
+  INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, new_data)
+  VALUES (v_uid, 'manager', 'update_product', 'product', v_product.id::text, jsonb_build_object('name', v_product.name, 'price', v_product.price));
+
+  RETURN v_product;
+END;
+$$;
+
 -- ---------------------------------------------------------------------
 -- 7. ROW LEVEL SECURITY (RLS) POLICIES
 -- ---------------------------------------------------------------------
@@ -1312,8 +1391,14 @@ CREATE POLICY "notifications_select_target" ON public.notifications
 
 DROP POLICY IF EXISTS "notifications_mark_read_own" ON public.notifications;
 CREATE POLICY "notifications_mark_read_own" ON public.notifications
-  FOR UPDATE USING (recipient_user_id = auth.uid())
-  WITH CHECK (recipient_user_id = auth.uid());
+  FOR UPDATE USING (
+    recipient_user_id = auth.uid()
+    OR (target_staff_role IS NOT NULL AND public.is_active_staff())
+  )
+  WITH CHECK (
+    recipient_user_id = auth.uid()
+    OR (target_staff_role IS NOT NULL AND public.is_active_staff())
+  );
 
 -- Audit Logs (قراءة للمدير العام فقط)
 DROP POLICY IF EXISTS "audit_logs_manager_read_only" ON public.admin_audit_logs;

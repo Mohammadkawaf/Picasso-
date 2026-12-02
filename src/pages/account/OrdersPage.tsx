@@ -113,20 +113,24 @@ export const OrdersPage: React.FC = () => {
                         {formatSYP(order.totalAmount)}
                       </span>
                     </div>
-                    {(order.status === 'pending' ||
-                      order.status === 'payment_rejected' ||
-                      order.status === 'payment_review') && (
-                      <Link
-                        to={`/payment/${order.id}`}
-                        className="min-h-[38px] px-3.5 rounded-lg bg-[#19191F] border border-[#D4AF37]/40 text-xs font-semibold text-[#D4AF37] inline-flex items-center hover:bg-[#D4AF37] hover:text-[#0A0A0C] transition-colors"
-                      >
-                        {order.status === 'payment_review'
-                          ? 'متابعة حالة الدفع'
-                          : order.status === 'payment_rejected'
-                          ? 'إعادة إرسال إثبات الدفع'
-                          : 'إتمام الدفع عبر شام كاش'}
-                      </Link>
-                    )}
+                    <Link
+                      to={`/payment/${order.id}`}
+                      className={`min-h-[38px] px-3.5 rounded-lg text-xs font-semibold inline-flex items-center transition-colors ${
+                        order.status === 'pending' ||
+                        order.status === 'payment_rejected' ||
+                        order.status === 'payment_review'
+                          ? 'bg-[#19191F] border border-[#D4AF37]/40 text-[#D4AF37] hover:bg-[#D4AF37] hover:text-[#0A0A0C]'
+                          : 'bg-[#19191F] border border-white/10 text-[#FAF8F5] hover:border-[#D4AF37] hover:text-[#D4AF37]'
+                      }`}
+                    >
+                      {order.status === 'pending'
+                        ? 'إتمام الدفع عبر شام كاش'
+                        : order.status === 'payment_review'
+                        ? 'متابعة حالة الدفع'
+                        : order.status === 'payment_rejected'
+                        ? 'إعادة إرسال إثبات الدفع'
+                        : 'تفاصيل الطلب'}
+                    </Link>
                   </div>
                 </div>
               </article>

@@ -1,7 +1,12 @@
 import React, { useState } from 'react';
+import { MessageCircle, Copy, Check, X } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { formatSYP } from '../../utils/currency';
-import { OrderStatus } from '../../types';
+import { Order, OrderStatus } from '../../types';
+import {
+  buildWhatsAppPaymentConfirmationUrl,
+  formatWhatsAppPaymentConfirmationText,
+} from '../../config/storeConfig';
 
 const STATUS_OPTIONS: { value: OrderStatus; label: string }[] = [
   { value: 'pending', label: 'بانتظار الدفع' },
@@ -15,11 +20,33 @@ const STATUS_OPTIONS: { value: OrderStatus; label: string }[] = [
 ];
 
 export const AdminOrdersPage: React.FC = () => {
-  const { orders, updateOrderStatus } = useStore();
+  const { orders, updateOrderStatus, showToast } = useStore();
   const [filterStatus, setFilterStatus] = useState<'all' | OrderStatus>('all');
+  const [whatsAppOrder, setWhatsAppOrder] = useState<Order | null>(null);
+  const [copiedWa, setCopiedWa] = useState(false);
 
   const filtered =
     filterStatus === 'all' ? orders : orders.filter((o) => o.status === filterStatus);
+
+  const handleCopyWhatsApp = async (order: Order) => {
+    const text = formatWhatsAppPaymentConfirmationText(order);
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const el = document.createElement('textarea');
+      el.value = text;
+      el.setAttribute('readonly', '');
+      el.style.position = 'absolute';
+      el.style.left = '-9999px';
+      document.body.appendChild(el);
+      el.select();
+      document.execCommand('copy');
+      document.body.removeChild(el);
+    }
+    setCopiedWa(true);
+    showToast('تم نسخ رسالة تأكيد الواتساب', 'success');
+    setTimeout(() => setCopiedWa(false), 2200);
+  };
 
   return (
     <div className="space-y-6">
@@ -27,7 +54,7 @@ export const AdminOrdersPage: React.FC = () => {
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-[#FAF8F5]">إدارة الطلبات</h1>
           <p className="text-xs sm:text-sm text-[#B5B0A6] mt-1">
-            متابعة طلبات الشراء وتحديث حالة التوصيل.
+            متابعة طلبات الشراء وتحديث حالة الطلب وإرسال تأكيد الواتساب للعميلة.
           </p>
         </div>
 
@@ -70,6 +97,7 @@ export const AdminOrdersPage: React.FC = () => {
                 <th className="py-3.5 px-4 font-semibold">المحافظة والعنوان</th>
                 <th className="py-3.5 px-4 font-semibold">الإجمالي (SYP)</th>
                 <th className="py-3.5 px-4 font-semibold">الحالة</th>
+                <th className="py-3.5 px-4 font-semibold">واتساب</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06]">
@@ -106,12 +134,86 @@ export const AdminOrdersPage: React.FC = () => {
                       ))}
                     </select>
                   </td>
+                  <td className="py-3.5 px-4">
+                    <button
+                      type="button"
+                      onClick={() => setWhatsAppOrder(ord)}
+                      className="min-h-[36px] px-3 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-emerald-500/25 transition-colors whitespace-nowrap"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>رسالة واتساب</span>
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       </div>
+
+      {/* WhatsApp Confirmation Modal */}
+      {whatsAppOrder && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="رسالة تأكيد واتساب للعميلة"
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="max-w-lg w-full rounded-2xl bg-[#121216] border border-[#D4AF37]/35 p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <MessageCircle className="w-5 h-5 text-emerald-400" />
+                <h2 className="text-base font-bold text-[#FAF8F5]">
+                  رسالة تأكيد واتساب — {whatsAppOrder.orderNumber}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWhatsAppOrder(null)}
+                aria-label="إغلاق نافذة الواتساب"
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#B5B0A6] hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-[#FAF8F5] bg-[#19191F] border border-white/[0.08] rounded-xl p-4 max-h-64 overflow-y-auto">
+              {formatWhatsAppPaymentConfirmationText(whatsAppOrder)}
+            </pre>
+
+            <div className="flex flex-wrap items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => handleCopyWhatsApp(whatsAppOrder)}
+                className="min-h-[42px] px-4 rounded-xl bg-[#19191F] border border-white/15 text-xs font-semibold text-[#FAF8F5] inline-flex items-center gap-2 hover:border-[#D4AF37]"
+              >
+                {copiedWa ? (
+                  <>
+                    <Check className="w-4 h-4 text-emerald-400" />
+                    <span>تم النسخ</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4 text-[#D4AF37]" />
+                    <span>نسخ رسالة الواتساب</span>
+                  </>
+                )}
+              </button>
+
+              <a
+                href={buildWhatsAppPaymentConfirmationUrl(whatsAppOrder)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[42px] px-5 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-2 hover:bg-emerald-500 transition-colors"
+              >
+                <MessageCircle className="w-4 h-4" />
+                <span>إرسال عبر واتساب</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
+

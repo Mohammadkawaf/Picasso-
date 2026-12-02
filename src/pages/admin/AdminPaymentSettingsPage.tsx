@@ -1,10 +1,14 @@
 import React, { useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { AlertTriangle, ImagePlus, Lock, Save, Trash2, CheckCircle2 } from 'lucide-react';
+import { AlertTriangle, ImagePlus, Lock, Save, Trash2, CheckCircle2, MapPin, Clock } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { AdminRole } from '../../types';
 import { ShamCashLogo } from '../../components/common/ShamCashLogo';
-import { EMPTY_SHAMCASH_SETTINGS } from '../../config/storeConfig';
+import {
+  EMPTY_SHAMCASH_SETTINGS,
+  RESERVATION_DURATION_HOURS,
+  STORE_OFFICIAL_ADDRESS,
+} from '../../config/storeConfig';
 
 export const AdminPaymentSettingsPage: React.FC = () => {
   const { role } = useOutletContext<{ role: AdminRole }>();
@@ -68,14 +72,37 @@ export const AdminPaymentSettingsPage: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-[#FAF8F5]">
-            إعدادات حساب شام كاش
+            إعدادات المتجر وحساب شام كاش
           </h1>
           <p className="text-xs sm:text-sm text-[#B5B0A6] mt-1">
-            تحديد بيانات الحساب الرسمي التي ستظهر للعميلات عند إتمام الدفع عبر شام كاش.
+            عرض بيانات المتجر الرسمية وتحديد بيانات حساب شام كاش المعتمد لاستلام الحوالات.
           </p>
         </div>
         <ShamCashLogo size="sm" />
       </div>
+
+      {/* Store Basic Settings Summary */}
+      <section className="bg-[#121216] border border-white/[0.08] rounded-2xl p-5 space-y-3">
+        <h2 className="text-sm font-bold text-[#D4AF37]">معلومات المتجر الأساسية</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <div className="p-3.5 rounded-xl bg-[#19191F] border border-white/[0.06] space-y-1">
+            <span className="text-[#7C776E] flex items-center gap-1.5">
+              <MapPin className="w-3.5 h-3.5 text-[#D4AF37]" />
+              <span>عنوان الاستلام الرسمي (PICASSO – بيكاسو)</span>
+            </span>
+            <p className="font-semibold text-[#FAF8F5]">{STORE_OFFICIAL_ADDRESS}</p>
+          </div>
+          <div className="p-3.5 rounded-xl bg-[#19191F] border border-white/[0.06] space-y-1">
+            <span className="text-[#7C776E] flex items-center gap-1.5">
+              <Clock className="w-3.5 h-3.5 text-[#D4AF37]" />
+              <span>مدة الحجز المجاني المعتمدة</span>
+            </span>
+            <p className="font-semibold text-[#FAF8F5]">
+              {RESERVATION_DURATION_HOURS} ساعة (مضبوطة بتوقيت قاعدة البيانات)
+            </p>
+          </div>
+        </div>
+      </section>
 
       {/* Warning if not configured */}
       {!isShamCashReady ? (

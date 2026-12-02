@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
+  AdminNotification,
   AdminRole,
   AdminStaffMember,
   CartItem,
@@ -48,14 +49,19 @@ import {
   fetchProductsFromDb,
   fetchProfileFromDb,
   fetchReservationsFromDb,
+  fetchServerNowFromDb,
   fetchShamCashSettingsFromDb,
   fetchStaffForAdmin,
+  fetchStaffNotificationsFromDb,
   fetchTransferProofsFromDb,
+  markStaffNotificationReadInDb,
+  releaseExpiredReservationsInDb,
   reviewTransferProofInDb,
   submitTransferProofInDb,
   toggleFavoriteInDb,
   toggleStaffActiveInDb,
   updateOrderStatusInDb,
+  updateProductInDb,
   updateProfileInDb,
   updateReservationStatusInDb,
   updateShamCashSettingsInDb,
@@ -69,6 +75,9 @@ interface ToastMessage {
 
 interface StoreContextValue {
   isSupabaseEnabled: boolean;
+  isAuthLoading: boolean;
+  canAccessAdmin: boolean;
+  serverClockOffsetMs: number;
   products: Product[];
   categories: Category[];
   cart: CartItem[];
@@ -81,6 +90,8 @@ interface StoreContextValue {
   reservations: Reservation[];
   customers: CustomerSummary[];
   staffMembers: AdminStaffMember[];
+  notifications: AdminNotification[];
+  markNotificationRead: (id: string) => Promise<void> | void;
   toasts: ToastMessage[];
   showToast: (text: string, type?: 'success' | 'error' | 'info') => void;
   dismissToast: (id: string) => void;
@@ -97,7 +108,7 @@ interface StoreContextValue {
     email: string;
     phone: string;
     password: string;
-  }) => Promise<boolean>;
+  }) => Promise<'signed_in' | 'confirm_email' | 'error'>;
   requestPasswordReset: (email: string) => Promise<boolean>;
   updateProfile: (updates: Partial<UserProfile>) => Promise<void> | void;
   logoutSession: () => Promise<void> | void;
@@ -109,6 +120,7 @@ interface StoreContextValue {
     notes?: string;
     items: CartItem[];
   }) => Promise<Order | null>;
+  createOrderFromReservation: (reservationId: string) => Promise<Order | null>;
   createReservationRequest: (payload: {
     product: Product;
     color: ProductColor;
@@ -119,7 +131,7 @@ interface StoreContextValue {
   }) => Promise<Reservation | null>;
   cancelReservation: (reservationId: string) => Promise<void> | void;
   addProduct: (product: Product) => Promise<void> | void;
-  updateProduct: (product: Product) => void;
+  updateProduct: (product: Product) => Promise<void> | void;
   adjustProductStock: (productId: string, delta: number) => Promise<void> | void;
   deleteProduct: (productId: string) => Promise<void> | void;
   updateOrderStatus: (orderId: string, status: Order['status']) => Promise<void> | void;
@@ -179,6 +191,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     isSupabaseEnabled ? null : readStorage<UserProfile | null>('picasso_user_v1', null)
   );
   const [staffRole, setStaffRole] = useState<AdminRole | null>(null);
+  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(isSupabaseEnabled);
   const [orders, setOrders] = useState<Order[]>(() =>
     isSupabaseEnabled ? [] : readStorage('picasso_orders_v1', MOCK_ADMIN_ORDERS)
   );
@@ -191,6 +204,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [staffMembers, setStaffMembers] = useState<AdminStaffMember[]>(() =>
     isSupabaseEnabled ? [] : MOCK_STAFF
   );
+  const [notifications, setNotifications] = useState<AdminNotification[]>([]);
+  const [serverClockOffsetMs, setServerClockOffsetMs] = useState<number>(0);
   const [shamCashSettings, setShamCashSettings] = useState<ShamCashSettings>(() =>
     isSupabaseEnabled
       ? EMPTY_SHAMCASH_SETTINGS
@@ -218,69 +233,91 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [products, favorites, user, orders, reservations, shamCashSettings, transferProofs]);
 
   const hydrateFromSupabase = useCallback(async () => {
-    if (!isSupabaseEnabled || !supabase) return;
-
-    const [cats, prods, settings] = await Promise.all([
-      fetchCategoriesFromDb(),
-      fetchProductsFromDb(),
-      fetchShamCashSettingsFromDb(),
-    ]);
-
-    if (cats.length > 0) setCategories(cats);
-    if (prods.length > 0) setProducts(prods);
-    setShamCashSettings(settings);
-
-    const { data: sessionData } = await supabase.auth.getSession();
-    const authUser = sessionData.session?.user;
-
-    if (!authUser) {
-      setUser(null);
-      setStaffRole(null);
-      setFavorites([]);
-      setOrders([]);
-      setReservations([]);
-      setTransferProofs([]);
-      setCustomers([]);
-      setStaffMembers([]);
+    if (!isSupabaseEnabled || !supabase) {
+      setIsAuthLoading(false);
       return;
     }
 
-    const [profile, role, favs, ords, resvs, proofs] = await Promise.all([
-      fetchProfileFromDb(authUser.id),
-      fetchCurrentStaffRoleFromDb(authUser.id),
-      fetchFavoritesFromDb(authUser.id),
-      fetchOrdersFromDb(),
-      fetchReservationsFromDb(),
-      fetchTransferProofsFromDb(),
-    ]);
+    try {
+      await releaseExpiredReservationsInDb();
 
-    setUser(
-      authUser.is_anonymous
-        ? null
-        : profile || {
-            id: authUser.id,
-            fullName:
-              (authUser.user_metadata?.full_name as string | undefined) ||
-              authUser.email?.split('@')[0] ||
-              'عميلة بيكاسو',
-            email: authUser.email || '',
-            phone: (authUser.user_metadata?.phone as string | undefined) || '',
-            city: 'حلب',
-          }
-    );
-    setStaffRole(role);
-    setFavorites(favs);
-    setOrders(ords);
-    setReservations(resvs);
-    setTransferProofs(proofs);
+      const [cats, prods, settings, serverNowMs] = await Promise.all([
+        fetchCategoriesFromDb(),
+        fetchProductsFromDb(),
+        fetchShamCashSettingsFromDb(),
+        fetchServerNowFromDb(),
+      ]);
 
-    if (role) {
-      const custs = await fetchCustomersForAdmin();
-      setCustomers(custs);
-      if (role === 'manager') {
-        const staffList = await fetchStaffForAdmin();
-        setStaffMembers(staffList);
+      if (serverNowMs !== null) {
+        setServerClockOffsetMs(serverNowMs - Date.now());
       }
+      if (cats.length > 0) setCategories(cats);
+      if (prods.length > 0) setProducts(prods);
+      setShamCashSettings(settings);
+
+      const { data: sessionData } = await supabase.auth.getSession();
+      const authUser = sessionData.session?.user;
+
+      if (!authUser || authUser.is_anonymous) {
+        setUser(null);
+        setStaffRole(null);
+        setFavorites([]);
+        setOrders([]);
+        setReservations([]);
+        setTransferProofs([]);
+        setCustomers([]);
+        setStaffMembers([]);
+        setNotifications([]);
+        return;
+      }
+
+      const [profile, role, favs, ords, resvs, proofs] = await Promise.all([
+        fetchProfileFromDb(authUser.id),
+        fetchCurrentStaffRoleFromDb(authUser.id),
+        fetchFavoritesFromDb(authUser.id),
+        fetchOrdersFromDb(),
+        fetchReservationsFromDb(),
+        fetchTransferProofsFromDb(),
+      ]);
+
+      setUser(
+        profile || {
+          id: authUser.id,
+          fullName:
+            (authUser.user_metadata?.full_name as string | undefined) ||
+            authUser.email?.split('@')[0] ||
+            'عميلة بيكاسو',
+          email: authUser.email || '',
+          phone: (authUser.user_metadata?.phone as string | undefined) || '',
+          city: 'حلب',
+        }
+      );
+      setStaffRole(role);
+      setFavorites(favs);
+      setOrders(ords);
+      setReservations(resvs);
+      setTransferProofs(proofs);
+
+      if (role) {
+        const [custs, notifs] = await Promise.all([
+          fetchCustomersForAdmin(),
+          fetchStaffNotificationsFromDb(),
+        ]);
+        setCustomers(custs);
+        setNotifications(notifs);
+        if (role === 'manager') {
+          const staffList = await fetchStaffForAdmin();
+          setStaffMembers(staffList);
+        } else {
+          setStaffMembers([]);
+        }
+      } else {
+        setCustomers([]);
+        setStaffMembers([]);
+        setNotifications([]);
+      }
+    } finally {
+      setIsAuthLoading(false);
     }
   }, []);
 
@@ -420,7 +457,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     email: string;
     phone: string;
     password: string;
-  }): Promise<boolean> => {
+  }): Promise<'signed_in' | 'confirm_email' | 'error'> => {
     if (!isSupabaseEnabled || !supabase) {
       loginSession({
         id: `usr-${Date.now()}`,
@@ -429,7 +466,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         phone: payload.phone.trim(),
         city: 'حلب',
       });
-      return true;
+      return 'signed_in';
     }
 
     const { data, error } = await supabase.auth.signUp({
@@ -444,13 +481,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
     if (error) {
       showToast(error.message || 'تعذر إنشاء الحساب', 'error');
-      return false;
+      return 'error';
     }
     if (data.session) {
       await hydrateFromSupabase();
+      showToast(`أهلاً بكِ ${payload.fullName.trim()} في متجر بيكاسو`, 'success');
+      return 'signed_in';
     }
-    showToast(`أهلاً بكِ ${payload.fullName.trim()} في متجر بيكاسو`, 'success');
-    return true;
+    showToast('تم إنشاء الحساب! يرجى تأكيد بريدكِ الإلكتروني ثم تسجيل الدخول.', 'info');
+    return 'confirm_email';
   };
 
   const requestPasswordReset = async (email: string): Promise<boolean> => {
@@ -470,7 +509,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const updateProfile = async (updates: Partial<UserProfile>) => {
     if (isSupabaseEnabled && user) {
       try {
-        await updateProfileInDb(user.id, updates);
+        await updateProfileInDb(user.id, updates, user.email);
         setUser((prev) => (prev ? { ...prev, ...updates } : prev));
         showToast('تم تحديث بيانات حسابك بنجاح', 'success');
       } catch (err) {
@@ -544,6 +583,82 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return newOrder;
   };
 
+  const createOrderFromReservation = async (reservationId: string): Promise<Order | null> => {
+    const targetRes = reservations.find((r) => r.id === reservationId);
+    if (!targetRes || targetRes.status !== 'active') {
+      showToast('الحجز غير متاح للتحويل إلى طلب شراء حالياً', 'error');
+      return null;
+    }
+
+    const product = products.find((p) => p.id === targetRes.productId);
+    const color =
+      product?.colors.find((c) => c.name === targetRes.colorName) ||
+      product?.colors[0] || {
+        id: 'c-res',
+        name: targetRes.colorName,
+        hex: '#141416',
+      };
+
+    if (isSupabaseEnabled) {
+      try {
+        if (!product) throw new Error('تعذر العثور على بيانات المنتج المرتبط بالحجز');
+        const created = await createOrderInDb({
+          customerName: targetRes.customerName,
+          customerPhone: targetRes.customerPhone,
+          city: user?.city || 'حلب',
+          address: targetRes.pickupBranch || STORE_OFFICIAL_ADDRESS,
+          notes: `تحويل الحجز المجاني رقم ${targetRes.reservationNumber} إلى شراء عبر شام كاش`,
+          items: [
+            {
+              id: `res-${targetRes.id}`,
+              product,
+              selectedColor: color,
+              selectedSize: targetRes.size,
+              quantity: 1,
+            },
+          ],
+          reservationId: targetRes.id,
+        });
+        await hydrateFromSupabase();
+        showToast(`تم تحويل الحجز إلى طلب رقم ${created.orderNumber} — أكملي التحويل عبر شام كاش`, 'success');
+        return created;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر تحويل الحجز إلى طلب شراء', 'error');
+        return null;
+      }
+    }
+
+    const newOrder: Order = {
+      id: `ord-${Date.now()}`,
+      orderNumber: `PIC-2026-${Math.floor(1050 + Math.random() * 8900)}`,
+      customerName: targetRes.customerName,
+      customerPhone: targetRes.customerPhone,
+      city: user?.city || 'حلب',
+      address: targetRes.pickupBranch || STORE_OFFICIAL_ADDRESS,
+      notes: `تحويل الحجز رقم ${targetRes.reservationNumber} إلى طلب شراء`,
+      items: [
+        {
+          productId: targetRes.productId,
+          productName: targetRes.productName,
+          colorName: targetRes.colorName,
+          size: targetRes.size,
+          quantity: 1,
+          unitPrice: targetRes.unitPrice,
+          image: targetRes.productImage,
+        },
+      ],
+      totalAmount: targetRes.unitPrice,
+      status: 'pending',
+      createdAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+    };
+    setOrders((prev) => [newOrder, ...prev]);
+    setReservations((prev) =>
+      prev.map((r) => (r.id === reservationId ? { ...r, status: 'completed' } : r))
+    );
+    showToast(`تم تحويل الحجز إلى طلب رقم ${newOrder.orderNumber}`, 'success');
+    return newOrder;
+  };
+
   const createReservationRequest = async (payload: {
     product: Product;
     color: ProductColor;
@@ -598,6 +713,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       createdAt: timing.createdAt,
     };
     setReservations((prev) => [newReservation, ...prev]);
+    setProducts((prev) =>
+      prev.map((p) => {
+        if (p.id !== payload.product.id) return p;
+        const nextSizeStock =
+          payload.size && p.sizeStock
+            ? { ...p.sizeStock, [payload.size]: Math.max(0, (p.sizeStock[payload.size] ?? 1) - 1) }
+            : p.sizeStock;
+        return { ...p, stock: Math.max(0, p.stock - 1), sizeStock: nextSizeStock };
+      })
+    );
     showToast(
       `تم حجز المنتج مجاناً لمدة ${RESERVATION_DURATION_HOURS} ساعة (${newReservation.reservationNumber})`,
       'success'
@@ -606,11 +731,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const cancelReservation = async (reservationId: string) => {
+    const target = reservations.find((r) => r.id === reservationId);
     if (isSupabaseEnabled) {
       try {
         await cancelReservationInDb(reservationId);
         await hydrateFromSupabase();
-        showToast('تم إلغاء الحجز بنجاح', 'info');
+        showToast('تم إلغاء الحجز وتحرير القطعة للمخزون', 'info');
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'تعذر إلغاء الحجز', 'error');
       }
@@ -620,7 +746,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setReservations((prev) =>
       prev.map((r) => (r.id === reservationId ? { ...r, status: 'cancelled' } : r))
     );
-    showToast('تم إلغاء الحجز بنجاح', 'info');
+    if (target && (target.status === 'active' || target.status === 'confirmed')) {
+      setProducts((prev) =>
+        prev.map((p) => {
+          if (p.id !== target.productId) return p;
+          const nextSizeStock =
+            target.size && p.sizeStock
+              ? { ...p.sizeStock, [target.size]: (p.sizeStock[target.size] ?? 0) + 1 }
+              : p.sizeStock;
+          return { ...p, stock: p.stock + 1, sizeStock: nextSizeStock };
+        })
+      );
+    }
+    showToast('تم إلغاء الحجز وتحرير القطعة للمخزون', 'info');
   };
 
   const addProduct = async (product: Product) => {
@@ -638,7 +776,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     showToast(`تمت إضافة المنتج "${product.name}" بنجاح`, 'success');
   };
 
-  const updateProduct = (product: Product) => {
+  const updateProduct = async (product: Product) => {
+    if (isSupabaseEnabled) {
+      try {
+        await updateProductInDb(product);
+        await hydrateFromSupabase();
+        showToast(`تم تحديث بيانات "${product.name}"`, 'success');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر تحديث بيانات المنتج', 'error');
+      }
+      return;
+    }
     setProducts((prev) => prev.map((p) => (p.id === product.id ? product : p)));
     showToast(`تم تحديث بيانات "${product.name}"`, 'success');
   };
@@ -918,10 +1066,24 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     showToast('تم تحديث حالة حساب المشرف', 'info');
   };
 
+  const markNotificationRead = async (id: string) => {
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
+    if (isSupabaseEnabled) {
+      await markStaffNotificationReadInDb(id);
+    }
+  };
+
+  const canAccessAdmin = isSupabaseEnabled
+    ? staffRole === 'manager' || staffRole === 'supervisor'
+    : true;
+
   return (
     <StoreContext.Provider
       value={{
         isSupabaseEnabled,
+        isAuthLoading,
+        canAccessAdmin,
+        serverClockOffsetMs,
         products,
         categories,
         cart,
@@ -934,6 +1096,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         reservations,
         customers,
         staffMembers,
+        notifications,
+        markNotificationRead,
         toasts,
         showToast,
         dismissToast,
@@ -950,6 +1114,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         updateProfile,
         logoutSession,
         createOrderRequest,
+        createOrderFromReservation,
         createReservationRequest,
         cancelReservation,
         addProduct,

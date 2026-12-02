@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useStore } from '../../context/StoreContext';
 import { PicassoLogo } from '../../components/common/PicassoLogo';
+import { sanitizeRedirectPath } from '../../utils/authRedirect';
 
 export const RegisterPage: React.FC = () => {
   const { registerWithPassword, showToast } = useStore();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const redirectTarget = sanitizeRedirectPath(searchParams.get('redirect'));
 
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -24,6 +27,13 @@ export const RegisterPage: React.FC = () => {
       return;
     }
 
+    const phoneDigits = phone.replace(/\D/g, '');
+    if (phoneDigits.length < 8) {
+      setError('يرجى إدخال رقم هاتف صحيح للتواصل عبر واتساب عند تأكيد الطلب.');
+      showToast('رقم الهاتف غير مكتمل', 'error');
+      return;
+    }
+
     if (password.length < 6) {
       setError('يجب أن تتكون كلمة المرور من 6 أحرف على الأقل.');
       return;
@@ -36,20 +46,27 @@ export const RegisterPage: React.FC = () => {
     }
 
     if (!acceptedTerms) {
-      setError('يرجى الموافقة على الشروط والأحكام للمتابعة.');
-      showToast('الموافقة على الشروط والأحكام مطلوبة', 'error');
+      setError('يرجى الموافقة على الشروط والخصوصية للمتابعة.');
+      showToast('الموافقة على الشروط والخصوصية مطلوبة', 'error');
       return;
     }
 
     setError('');
-    const ok = await registerWithPassword({
+    const result = await registerWithPassword({
       fullName: fullName.trim(),
       email: email.trim(),
       phone: phone.trim(),
       password,
     });
-    if (ok) {
-      navigate('/account');
+    if (result === 'signed_in') {
+      navigate(redirectTarget || '/account', { replace: true });
+    } else if (result === 'confirm_email') {
+      navigate(
+        redirectTarget
+          ? `/login?redirect=${encodeURIComponent(redirectTarget)}`
+          : '/login',
+        { replace: true }
+      );
     }
   };
 
@@ -60,7 +77,9 @@ export const RegisterPage: React.FC = () => {
           <PicassoLogo showArabic size="md" />
           <h1 className="text-xl font-bold text-[#FAF8F5] pt-2">إنشاء حساب جديد</h1>
           <p className="text-xs text-[#B5B0A6]">
-            انضمي إلى عالم بيكاسو للاستفادة من الحجز المجاني ومتابعة طلباتكِ بسهولة.
+            {redirectTarget
+              ? 'أنشئي حسابكِ للعودة مباشرة إلى إتمام طلبكِ أو حجزكِ في بيكاسو.'
+              : 'انضمي إلى عالم بيكاسو للاستفادة من الحجز المجاني ومتابعة طلباتكِ بسهولة.'}
           </p>
         </div>
 
@@ -172,7 +191,14 @@ export const RegisterPage: React.FC = () => {
 
         <div className="pt-4 border-t border-white/[0.08] text-center text-xs text-[#B5B0A6]">
           لديكِ حساب بالفعل؟{' '}
-          <Link to="/login" className="text-[#D4AF37] font-semibold hover:underline">
+          <Link
+            to={
+              redirectTarget
+                ? `/login?redirect=${encodeURIComponent(redirectTarget)}`
+                : '/login'
+            }
+            className="text-[#D4AF37] font-semibold hover:underline"
+          >
             تسجيل الدخول
           </Link>
         </div>

@@ -1,21 +1,31 @@
-import React, { useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { CalendarClock, CheckCircle2, ArrowRight, MapPin, AlertTriangle } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { CalendarClock, CheckCircle2, ArrowRight, MapPin, AlertTriangle, Loader2, Wallet } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { formatSYP } from '../../utils/currency';
 import { SafeImage } from '../../components/common/SafeImage';
 import {
   RESERVATION_DURATION_HOURS,
   STORE_OFFICIAL_ADDRESS,
-  isProductSizeAvailable,
+  isProductVariantAvailable,
 } from '../../config/storeConfig';
 import { Reservation } from '../../types';
+import { ReservationCountdown } from '../../components/common/ReservationCountdown';
 
 export const ReserveProductPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
+  const location = useLocation();
   const navigate = useNavigate();
-  const { products, user, createReservationRequest, showToast } = useStore();
+  const {
+    products,
+    user,
+    isAuthLoading,
+    isSupabaseEnabled,
+    createReservationRequest,
+    createOrderFromReservation,
+    showToast,
+  } = useStore();
 
   const product = products.find((p) => p.id === id);
   const colorId = searchParams.get('colorId');
@@ -28,6 +38,28 @@ export const ReserveProductPage: React.FC = () => {
   const [customerPhone, setCustomerPhone] = useState(user?.phone || '');
   const [confirmedReservation, setConfirmedReservation] = useState<Reservation | null>(null);
   const [error, setError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (user) {
+      setCustomerName((prev) => prev || user.fullName || '');
+      setCustomerPhone((prev) => prev || user.phone || '');
+    }
+  }, [user]);
+
+  if (isSupabaseEnabled && isAuthLoading) {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-20 text-center space-y-3">
+        <Loader2 className="w-8 h-8 text-[#D4AF37] animate-spin mx-auto" />
+        <p className="text-sm text-[#B5B0A6]">جاري التحقق من الحساب...</p>
+      </div>
+    );
+  }
+
+  if (!user) {
+    const returnTo = `${location.pathname}${location.search}`;
+    return <Navigate to={`/login?redirect=${encodeURIComponent(returnTo)}`} replace />;
+  }
 
   if (!product || !selectedColor) {
     return (
@@ -43,7 +75,7 @@ export const ReserveProductPage: React.FC = () => {
     );
   }
 
-  const isAvailable = isProductSizeAvailable(product, size);
+  const isAvailable = isProductVariantAvailable(product, selectedColor.id, size);
 
   if (!isAvailable && !confirmedReservation) {
     return (
@@ -78,15 +110,18 @@ export const ReserveProductPage: React.FC = () => {
                 {confirmedReservation.reservationNumber}
               </span>
             </p>
+            <div className="pt-1 flex justify-center">
+              <ReservationCountdown expiresAtUtc={confirmedReservation.expiresAtUtc} />
+            </div>
           </div>
 
           <ul className="space-y-2.5 text-sm text-[#FAF8F5] bg-[#19191F] border border-white/[0.06] rounded-xl p-5 leading-relaxed">
             <li>
-              • تم حجز المنتج لمدة{' '}
+              • تم خصم قطعة واحدة مؤقتاً وحجزها لكِ لمدة{' '}
               <span className="text-[#D4AF37] font-bold">
                 {RESERVATION_DURATION_HOURS} ساعة
               </span>{' '}
-              (صالح حتى{' '}
+              (تنتهي بتاريخ{' '}
               <span dir="ltr" className="tabular-nums text-[#E5C76B]">
                 {confirmedReservation.holdUntil}
               </span>
@@ -98,23 +133,39 @@ export const ReserveProductPage: React.FC = () => {
               <span className="text-[#D4AF37] font-semibold">{STORE_OFFICIAL_ADDRESS}</span> خلال المهلة.
             </li>
             <li>
-              • يمكن تحويل قيمته عبر <span className="text-[#D4AF37] font-semibold">شام كاش</span> لتأكيد الشراء والاحتفاظ بحق الاستلام لاحقاً.
+              • أو تحويل قيمته عبر <span className="text-[#D4AF37] font-semibold">شام كاش</span> لتأكيد الشراء والاحتفاظ بحق الاستلام لاحقاً.
             </li>
           </ul>
 
-          <div className="pt-2 flex flex-col sm:flex-row gap-3 justify-center">
-            <Link
-              to="/account/reservations"
-              className="min-h-[44px] px-6 py-2.5 rounded-xl bg-[#D4AF37] text-[#0A0A0C] text-sm font-bold inline-flex items-center justify-center"
+          <div className="pt-2 flex flex-col gap-3">
+            <button
+              type="button"
+              onClick={async () => {
+                const order = await createOrderFromReservation(confirmedReservation.id);
+                if (order) {
+                  navigate(`/payment/${order.id}?submitted=1`);
+                }
+              }}
+              className="min-h-[46px] px-6 py-2.5 rounded-xl bg-[#D4AF37] text-[#0A0A0C] text-sm font-bold inline-flex items-center justify-center gap-2 hover:bg-[#E5C76B] transition-colors"
             >
-              عرض حجوزاتي
-            </Link>
-            <Link
-              to="/"
-              className="min-h-[44px] px-6 py-2.5 rounded-xl bg-[#19191F] border border-white/10 text-sm font-medium text-[#FAF8F5] inline-flex items-center justify-center"
-            >
-              العودة للرئيسية
-            </Link>
+              <Wallet className="w-4 h-4" />
+              <span>تحويل المبلغ عبر شام كاش لتأكيد الشراء</span>
+            </button>
+
+            <div className="flex flex-col sm:flex-row gap-3 justify-center">
+              <Link
+                to="/account/reservations"
+                className="flex-1 min-h-[44px] px-6 py-2.5 rounded-xl bg-[#19191F] border border-[#D4AF37]/30 text-sm font-semibold text-[#D4AF37] inline-flex items-center justify-center"
+              >
+                عرض حجوزاتي
+              </Link>
+              <Link
+                to="/"
+                className="flex-1 min-h-[44px] px-6 py-2.5 rounded-xl bg-[#19191F] border border-white/10 text-sm font-medium text-[#FAF8F5] inline-flex items-center justify-center"
+              >
+                العودة للرئيسية
+              </Link>
+            </div>
           </div>
         </div>
       </div>
@@ -134,16 +185,21 @@ export const ReserveProductPage: React.FC = () => {
       return;
     }
     setError('');
-    const res = await createReservationRequest({
-      product,
-      color: selectedColor,
-      size,
-      customerName: customerName.trim(),
-      customerPhone: customerPhone.trim(),
-      pickupBranch: STORE_OFFICIAL_ADDRESS,
-    });
-    if (res) {
-      setConfirmedReservation(res);
+    setIsSubmitting(true);
+    try {
+      const res = await createReservationRequest({
+        product,
+        color: selectedColor,
+        size,
+        customerName: customerName.trim(),
+        customerPhone: customerPhone.trim(),
+        pickupBranch: STORE_OFFICIAL_ADDRESS,
+      });
+      if (res) {
+        setConfirmedReservation(res);
+      }
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -166,7 +222,7 @@ export const ReserveProductPage: React.FC = () => {
               حجز قطعة مجاناً لمدة {RESERVATION_DURATION_HOURS} ساعة
             </h1>
             <p className="text-xs text-[#B5B0A6] mt-0.5">
-              لا توجد أي رسوم للحجز — يمكنكِ الاستلام من متجرنا خلال المهلة أو تحويل القيمة عبر شام كاش لتأكيد الشراء.
+              لا توجد أي رسوم للحجز — تُحجز القطعة مؤقتاً من المخزون لمدة 24 ساعة حتى الاستلام أو الدفع عبر شام كاش.
             </p>
           </div>
         </div>
@@ -234,9 +290,10 @@ export const ReserveProductPage: React.FC = () => {
 
           <button
             type="submit"
-            className="w-full min-h-[48px] rounded-xl bg-[#D4AF37] text-[#0A0A0C] text-sm font-bold hover:bg-[#E5C76B] transition-colors"
+            disabled={isSubmitting}
+            className="w-full min-h-[48px] rounded-xl bg-[#D4AF37] text-[#0A0A0C] text-sm font-bold hover:bg-[#E5C76B] disabled:opacity-60 transition-colors"
           >
-            تأكيد الحجز المجاني
+            {isSubmitting ? 'جاري تثبيت الحجز...' : 'تأكيد الحجز المجاني (24 ساعة)'}
           </button>
         </form>
       </div>

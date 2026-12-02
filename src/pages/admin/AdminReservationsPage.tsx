@@ -2,12 +2,14 @@ import React from 'react';
 import { useStore } from '../../context/StoreContext';
 import { formatSYP } from '../../utils/currency';
 import { ReservationStatus } from '../../types';
+import { ReservationCountdown } from '../../components/common/ReservationCountdown';
 
 const RES_OPTIONS: { value: ReservationStatus; label: string }[] = [
   { value: 'active', label: 'محجوز مجاناً' },
   { value: 'confirmed', label: 'جاهز للاستلام' },
   { value: 'completed', label: 'مكتمل' },
   { value: 'cancelled', label: 'ملغى' },
+  { value: 'expired', label: 'منتهي الصلاحية' },
 ];
 
 export const AdminReservationsPage: React.FC = () => {
@@ -51,8 +53,11 @@ export const AdminReservationsPage: React.FC = () => {
                     <p className="text-[#FAF8F5] font-medium">{res.customerName}</p>
                     <p>{res.pickupBranch}</p>
                   </td>
-                  <td className="py-3.5 px-4 text-xs text-[#7C776E] tabular-nums whitespace-nowrap" dir="ltr">
-                    {res.holdUntil}
+                  <td className="py-3.5 px-4 text-xs text-[#7C776E] tabular-nums whitespace-nowrap space-y-1">
+                    <div dir="ltr">{res.holdUntil}</div>
+                    {res.status === 'active' && res.expiresAtUtc && (
+                      <ReservationCountdown expiresAtUtc={res.expiresAtUtc} compact />
+                    )}
                   </td>
                   <td className="py-3.5 px-4">
                     <select

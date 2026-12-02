@@ -1,12 +1,15 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Lock, Mail } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { PicassoLogo } from '../../components/common/PicassoLogo';
+import { sanitizeRedirectPath } from '../../utils/authRedirect';
 
 export const LoginPage: React.FC = () => {
   const { loginWithPassword, showToast } = useStore();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const redirectTarget = sanitizeRedirectPath(searchParams.get('redirect'));
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -26,7 +29,7 @@ export const LoginPage: React.FC = () => {
     setError('');
     const ok = await loginWithPassword(email.trim(), password);
     if (ok) {
-      navigate('/account');
+      navigate(redirectTarget || '/account', { replace: true });
     }
   };
 
@@ -37,7 +40,9 @@ export const LoginPage: React.FC = () => {
           <PicassoLogo showArabic size="md" />
           <h1 className="text-xl font-bold text-[#FAF8F5] pt-2">تسجيل الدخول</h1>
           <p className="text-xs text-[#B5B0A6]">
-            أدخلي بياناتكِ للوصول إلى حسابكِ، طلباتكِ، وحجوزاتكِ في بيكاسو.
+            {redirectTarget
+              ? 'سجّلي الدخول للعودة مباشرة إلى إتمام طلبكِ أو حجزكِ في بيكاسو.'
+              : 'أدخلي بياناتكِ للوصول إلى حسابكِ، طلباتكِ، وحجوزاتكِ في بيكاسو.'}
           </p>
         </div>
 
@@ -104,7 +109,14 @@ export const LoginPage: React.FC = () => {
 
         <div className="pt-4 border-t border-white/[0.08] text-center text-xs text-[#B5B0A6]">
           ليس لديكِ حساب بعد؟{' '}
-          <Link to="/register" className="text-[#D4AF37] font-semibold hover:underline">
+          <Link
+            to={
+              redirectTarget
+                ? `/register?redirect=${encodeURIComponent(redirectTarget)}`
+                : '/register'
+            }
+            className="text-[#D4AF37] font-semibold hover:underline"
+          >
             إنشاء حساب جديد
           </Link>
         </div>
