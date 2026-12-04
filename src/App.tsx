@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-route
 import { StoreProvider } from './context/StoreContext';
 import { StoreLayout } from './components/layout/StoreLayout';
 import { ToastContainer } from './components/common/ToastContainer';
+import { OfflineIndicator } from './components/common/OfflineIndicator';
 
 import { HomePage } from './pages/store/HomePage';
 import { CategoryPage } from './pages/store/CategoryPage';
@@ -30,6 +31,11 @@ import { AdminCustomersPage } from './pages/admin/AdminCustomersPage';
 import { AdminStaffPage } from './pages/admin/AdminStaffPage';
 import { AdminTransfersPage } from './pages/admin/AdminTransfersPage';
 import { AdminPaymentSettingsPage } from './pages/admin/AdminPaymentSettingsPage';
+import { AdminAuditLogsPage } from './pages/admin/AdminAuditLogsPage';
+import { AdminPosPage } from './pages/admin/AdminPosPage';
+import { PrivacyPolicyPage } from './pages/info/PrivacyPolicyPage';
+import { TermsPage } from './pages/info/TermsPage';
+import { ContactPage } from './pages/info/ContactPage';
 
 function ScrollToTop() {
   const { pathname } = useLocation();
@@ -160,10 +166,35 @@ export default function App() {
               </StoreLayout>
             }
           />
+          <Route
+            path="/privacy"
+            element={
+              <StoreLayout>
+                <PrivacyPolicyPage />
+              </StoreLayout>
+            }
+          />
+          <Route
+            path="/terms"
+            element={
+              <StoreLayout>
+                <TermsPage />
+              </StoreLayout>
+            }
+          />
+          <Route
+            path="/contact"
+            element={
+              <StoreLayout>
+                <ContactPage />
+              </StoreLayout>
+            }
+          />
 
           {/* Independent Admin Dashboard Routes */}
           <Route path="/admin" element={<AdminLayout />}>
             <Route index element={<AdminOverviewPage />} />
+            <Route path="pos" element={<AdminPosPage />} />
             <Route path="products" element={<AdminProductsPage />} />
             <Route path="categories" element={<AdminCategoriesPage />} />
             <Route path="inventory" element={<AdminInventoryPage />} />
@@ -173,11 +204,13 @@ export default function App() {
             <Route path="customers" element={<AdminCustomersPage />} />
             <Route path="payment-settings" element={<AdminPaymentSettingsPage />} />
             <Route path="staff" element={<AdminStaffPage />} />
+            <Route path="audit-logs" element={<AdminAuditLogsPage />} />
           </Route>
 
           {/* Fallback */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        <OfflineIndicator />
         <ToastContainer />
       </StoreProvider>
     </BrowserRouter>

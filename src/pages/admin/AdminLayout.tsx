@@ -19,6 +19,8 @@ import {
   Loader2,
   ShieldCheck,
   Bell,
+  History,
+  Store,
 } from 'lucide-react';
 import { AdminRole } from '../../types';
 import { PicassoLogo } from '../../components/common/PicassoLogo';
@@ -26,6 +28,7 @@ import { useStore } from '../../context/StoreContext';
 
 const NAV_ITEMS = [
   { to: '/admin', label: 'لوحة الإحصائيات', icon: LayoutDashboard, end: true, managerOnly: false },
+  { to: '/admin/pos', label: 'البيع السريع بالمحل', icon: Store, end: false, managerOnly: false },
   { to: '/admin/products', label: 'إدارة المنتجات', icon: ShoppingBag, end: false, managerOnly: false },
   { to: '/admin/categories', label: 'إدارة التصنيفات', icon: FolderTree, end: false, managerOnly: false },
   { to: '/admin/inventory', label: 'الألوان والمقاسات والمخزون', icon: Palette, end: false, managerOnly: false },
@@ -35,6 +38,7 @@ const NAV_ITEMS = [
   { to: '/admin/customers', label: 'إدارة العملاء', icon: Users, end: false, managerOnly: false },
   { to: '/admin/payment-settings', label: 'إعدادات المتجر وشام كاش', icon: Wallet, end: false, managerOnly: true },
   { to: '/admin/staff', label: 'إدارة المشرفين', icon: Shield, end: false, managerOnly: true },
+  { to: '/admin/audit-logs', label: 'سجل الرقابة', icon: History, end: false, managerOnly: true },
 ];
 
 export const AdminLayout: React.FC = () => {
@@ -47,6 +51,7 @@ export const AdminLayout: React.FC = () => {
     user,
     notifications,
     markNotificationRead,
+    requestBrowserNotifications,
   } = useStore();
   const [demoRole, setDemoRole] = useState<AdminRole>('manager');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -243,17 +248,26 @@ export const AdminLayout: React.FC = () => {
 
               {notifOpen && (
                 <div className="absolute left-0 mt-2 w-80 max-w-[90vw] rounded-2xl bg-[#121216] border border-[#D4AF37]/30 shadow-2xl z-50 overflow-hidden">
-                  <div className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between">
+                  <div className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-[#FAF8F5]">
                       إشعارات الإدارة ({unreadCount} غير مقروء)
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setNotifOpen(false)}
-                      className="text-xs text-[#7C776E] hover:text-white"
-                    >
-                      إغلاق
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void requestBrowserNotifications()}
+                        className="text-[11px] font-medium text-[#D4AF37] hover:underline"
+                      >
+                        تفعيل تنبيهات الجهاز
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setNotifOpen(false)}
+                        className="text-xs text-[#7C776E] hover:text-white"
+                      >
+                        إغلاق
+                      </button>
+                    </div>
                   </div>
                   <div className="max-h-72 overflow-y-auto divide-y divide-white/[0.06]">
                     {notifications.length === 0 ? (

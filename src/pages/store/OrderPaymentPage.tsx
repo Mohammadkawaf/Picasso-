@@ -14,12 +14,16 @@ import {
   Package,
   Truck,
   XCircle,
+  Printer,
+  MessageCircle,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { formatSYP } from '../../utils/currency';
 import { ShamCashLogo } from '../../components/common/ShamCashLogo';
 import { SafeImage } from '../../components/common/SafeImage';
-import { STORE_OFFICIAL_ADDRESS, canSubmitTransferProof } from '../../config/storeConfig';
+import { OrderReceiptModal } from '../../components/common/OrderReceiptModal';
+import { buildStoreWhatsAppSupportUrl, canSubmitTransferProof } from '../../config/storeConfig';
+import { compressImageFile } from '../../utils/imageCompression';
 
 export const OrderPaymentPage: React.FC = () => {
   const { orderId } = useParams<{ orderId: string }>();
@@ -29,6 +33,7 @@ export const OrderPaymentPage: React.FC = () => {
   const {
     orders,
     shamCashSettings,
+    storeSettings,
     isShamCashReady,
     transferProofs,
     submitTransferProof,
@@ -46,6 +51,7 @@ export const OrderPaymentPage: React.FC = () => {
   const [senderPhone, setSenderPhone] = useState('');
   const [transactionRef, setTransactionRef] = useState('');
   const [formError, setFormError] = useState('');
+  const [isReceiptOpen, setIsReceiptOpen] = useState(false);
 
   if (!order) {
     return (
@@ -110,21 +116,20 @@ export const OrderPaymentPage: React.FC = () => {
     setTimeout(() => setCopiedAll(false), 2200);
   };
 
-  const handleReceiptSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleReceiptSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (!file.type.startsWith('image/')) {
       showToast('يرجى اختيار ملف صورة صالح لإيصال التحويل', 'error');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setReceiptImage(reader.result);
-        setFormError('');
-      }
-    };
-    reader.readAsDataURL(file);
+    try {
+      const compressed = await compressImageFile(file, { maxDimension: 1280, quality: 0.82 });
+      setReceiptImage(compressed.dataUrl);
+      setFormError('');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر ضغط صورة الإيصال', 'error');
+    }
   };
 
   const handleProofSubmit = async (e: React.FormEvent) => {
@@ -152,9 +157,29 @@ export const OrderPaymentPage: React.FC = () => {
   const showPaymentForm =
     order.status === 'pending' || order.status === 'payment_rejected';
 
+  const pickupAddress = storeSettings.officialPickupAddress;
+
+  const currentStageIndex =
+    order.status === 'cancelled'
+      ? -1
+      : order.status === 'pending' || order.status === 'payment_rejected'
+      ? 0
+      : order.status === 'payment_review'
+      ? 1
+      : order.status === 'paid'
+      ? 2
+      : 3;
+
+  const progressSteps = [
+    { key: 'registered', label: 'تم التسجيل' },
+    { key: 'review', label: 'مراجعة التحويل' },
+    { key: 'paid', label: 'تأكيد الدفع' },
+    { key: 'ready', label: 'التجهيز والاستلام' },
+  ];
+
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 pb-24 space-y-6">
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <Link
           to="/account/orders"
           className="inline-flex items-center gap-1.5 text-xs text-[#B5B0A6] hover:text-[#D4AF37] min-h-[44px]"
@@ -163,10 +188,68 @@ export const OrderPaymentPage: React.FC = () => {
           <span>عرض طلباتي</span>
         </Link>
 
-        <span className="text-xs text-[#B5B0A6] tabular-nums" dir="ltr">
-          {order.orderNumber}
-        </span>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {storeSettings.whatsappNumber && (
+            <a
+              href={buildStoreWhatsAppSupportUrl(
+                storeSettings.whatsappNumber,
+                `مرحباً فريق PICASSO، أستفسر عن طلبي رقم ${order.orderNumber}.`
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[38px] px-3.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-xs font-semibold text-emerald-300 inline-flex items-center gap-1.5 hover:bg-emerald-500/25 transition-colors"
+            >
+              <MessageCircle className="w-4 h-4" />
+              <span>دعم واتساب المباشر</span>
+            </a>
+          )}
+          <button
+            type="button"
+            onClick={() => setIsReceiptOpen(true)}
+            className="min-h-[38px] px-3.5 rounded-xl bg-[#19191F] border border-[#D4AF37]/30 text-xs font-semibold text-[#D4AF37] inline-flex items-center gap-1.5 hover:bg-[#D4AF37] hover:text-[#0A0A0C] transition-colors"
+          >
+            <Printer className="w-4 h-4" />
+            <span>طباعة الوصل</span>
+          </button>
+          <span className="text-xs text-[#B5B0A6] tabular-nums" dir="ltr">
+            {order.orderNumber}
+          </span>
+        </div>
       </div>
+
+      {/* Visual Order Progress Stepper */}
+      {order.status !== 'cancelled' && (
+        <div className="bg-[#121216] border border-white/[0.08] rounded-2xl p-4 sm:p-5">
+          <div className="grid grid-cols-4 gap-2">
+            {progressSteps.map((step, idx) => {
+              const completed = idx < currentStageIndex || order.status === 'delivered';
+              const active = idx === currentStageIndex && order.status !== 'delivered';
+              return (
+                <div key={step.key} className="flex flex-col items-center text-center gap-2">
+                  <div
+                    className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold border transition-colors ${
+                      completed
+                        ? 'bg-emerald-500/20 border-emerald-500/60 text-emerald-300'
+                        : active
+                        ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0A0C]'
+                        : 'bg-[#19191F] border-white/10 text-[#7C776E]'
+                    }`}
+                  >
+                    {completed ? <Check className="w-4 h-4" /> : idx + 1}
+                  </div>
+                  <span
+                    className={`text-[11px] sm:text-xs font-medium leading-tight ${
+                      completed || active ? 'text-[#FAF8F5]' : 'text-[#7C776E]'
+                    }`}
+                  >
+                    {step.label}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Order Confirmation Banner (immediately after creating order or while pending) */}
       {(justSubmitted || order.status === 'pending') && (
@@ -190,7 +273,7 @@ export const OrderPaymentPage: React.FC = () => {
           </div>
           <div className="pt-2 border-t border-white/[0.06] flex items-center gap-2 text-xs text-[#D4AF37]">
             <MapPin className="w-4 h-4 shrink-0" />
-            <span>عنوان متجرنا: {STORE_OFFICIAL_ADDRESS}</span>
+            <span>عنوان متجرنا: {pickupAddress}</span>
           </div>
         </div>
       )}
@@ -254,7 +337,7 @@ export const OrderPaymentPage: React.FC = () => {
 
           <p className="text-xs text-[#B5B0A6]">
             بعد تأكيد التحويل من إدارة المتجر ستصلكِ رسالة واتساب بتفاصيل الطلب وإمكانية الاستلام من{' '}
-            <span className="text-[#D4AF37]">{STORE_OFFICIAL_ADDRESS}</span>.
+            <span className="text-[#D4AF37]">{pickupAddress}</span>.
           </p>
         </div>
       )}
@@ -274,7 +357,7 @@ export const OrderPaymentPage: React.FC = () => {
             <span className="text-[#D4AF37] font-bold tabular-nums">
               {formatSYP(order.totalAmount)}
             </span>
-            . عنوان الاستلام الرسمي: <strong className="text-[#FAF8F5]">{STORE_OFFICIAL_ADDRESS}</strong>.
+            . عنوان الاستلام الرسمي: <strong className="text-[#FAF8F5]">{pickupAddress}</strong>.
           </p>
         </div>
       )}
@@ -290,7 +373,7 @@ export const OrderPaymentPage: React.FC = () => {
             </div>
           </div>
           <p className="text-sm text-[#B5B0A6] leading-relaxed">
-            طلبكِ مؤكد وجاهز للتسليم في <strong className="text-[#FAF8F5]">{STORE_OFFICIAL_ADDRESS}</strong>.
+            طلبكِ مؤكد وجاهز للتسليم في <strong className="text-[#FAF8F5]">{pickupAddress}</strong>.
           </p>
         </div>
       )}
@@ -306,7 +389,7 @@ export const OrderPaymentPage: React.FC = () => {
             </div>
           </div>
           <p className="text-sm text-[#B5B0A6] leading-relaxed">
-            عنوان الاستلام المعتمد: <strong className="text-[#FAF8F5]">{STORE_OFFICIAL_ADDRESS}</strong>.
+            عنوان الاستلام المعتمد: <strong className="text-[#FAF8F5]">{pickupAddress}</strong>.
           </p>
         </div>
       )}
@@ -405,7 +488,7 @@ export const OrderPaymentPage: React.FC = () => {
           </div>
           <div className="sm:text-left space-y-1">
             <p>
-              موقع الاستلام: <span className="text-[#FAF8F5]">{order.address || STORE_OFFICIAL_ADDRESS}</span>
+              موقع الاستلام: <span className="text-[#FAF8F5]">{order.address || pickupAddress}</span>
             </p>
             <p>
               الإجمالي المطلوب:{' '}
@@ -659,6 +742,15 @@ export const OrderPaymentPage: React.FC = () => {
             )}
           </section>
         </div>
+      )}
+
+      {isReceiptOpen && (
+        <OrderReceiptModal
+          order={order}
+          storeName={storeSettings.storeName}
+          pickupAddress={pickupAddress}
+          onClose={() => setIsReceiptOpen(false)}
+        />
       )}
     </div>
   );

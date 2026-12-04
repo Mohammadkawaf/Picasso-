@@ -3,6 +3,9 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useStore } from '../../context/StoreContext';
 import { PicassoLogo } from '../../components/common/PicassoLogo';
 import { sanitizeRedirectPath } from '../../utils/authRedirect';
+import { isEmailIdentifier } from '../../config/storeConfig';
+
+const SHOE_SIZES = ['36', '37', '38', '39', '40', '41'];
 
 export const RegisterPage: React.FC = () => {
   const { registerWithPassword, showToast } = useStore();
@@ -11,8 +14,9 @@ export const RegisterPage: React.FC = () => {
   const redirectTarget = sanitizeRedirectPath(searchParams.get('redirect'));
 
   const [fullName, setFullName] = useState('');
-  const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [preferredSize, setPreferredSize] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [acceptedTerms, setAcceptedTerms] = useState(false);
@@ -21,9 +25,9 @@ export const RegisterPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!fullName.trim() || !email.trim() || !phone.trim() || !password || !confirmPassword) {
-      setError('يرجى تعبئة جميع الحقول المطلوبة لإنشاء الحساب.');
-      showToast('يرجى إكمال كافة الحقول', 'error');
+    if (!fullName.trim() || !phone.trim() || !password || !confirmPassword) {
+      setError('يرجى تعبئة الاسم ورقم الهاتف وكلمة المرور.');
+      showToast('يرجى إكمال الحقول الإلزامية', 'error');
       return;
     }
 
@@ -31,6 +35,12 @@ export const RegisterPage: React.FC = () => {
     if (phoneDigits.length < 8) {
       setError('يرجى إدخال رقم هاتف صحيح للتواصل عبر واتساب عند تأكيد الطلب.');
       showToast('رقم الهاتف غير مكتمل', 'error');
+      return;
+    }
+
+    if (email.trim() && !isEmailIdentifier(email.trim())) {
+      setError('البريد الإلكتروني المدخل غير صالح.');
+      showToast('يرجى التحقق من صيغة البريد الإلكتروني', 'error');
       return;
     }
 
@@ -54,8 +64,9 @@ export const RegisterPage: React.FC = () => {
     setError('');
     const result = await registerWithPassword({
       fullName: fullName.trim(),
-      email: email.trim(),
       phone: phone.trim(),
+      email: email.trim() || undefined,
+      preferredSize: preferredSize || undefined,
       password,
     });
     if (result === 'signed_in') {
@@ -78,8 +89,8 @@ export const RegisterPage: React.FC = () => {
           <h1 className="text-xl font-bold text-[#FAF8F5] pt-2">إنشاء حساب جديد</h1>
           <p className="text-xs text-[#B5B0A6]">
             {redirectTarget
-              ? 'أنشئي حسابكِ للعودة مباشرة إلى إتمام طلبكِ أو حجزكِ في بيكاسو.'
-              : 'انضمي إلى عالم بيكاسو للاستفادة من الحجز المجاني ومتابعة طلباتكِ بسهولة.'}
+              ? 'سجّلي خلال ثوانٍ برقم هاتفكِ للعودة مباشرة إلى إتمام طلبكِ أو حجزكِ.'
+              : 'انضمي إلى بيكاسو برقم هاتفكِ للاستفادة من الحجز المجاني وتتبع طلباتكِ بسهولة.'}
           </p>
         </div>
 
@@ -93,39 +104,24 @@ export const RegisterPage: React.FC = () => {
             </div>
           )}
 
-          <div className="space-y-1.5">
-            <label htmlFor="reg-name" className="block text-xs font-medium text-[#B5B0A6]">
-              الاسم الكامل *
-            </label>
-            <input
-              id="reg-name"
-              type="text"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              placeholder="أدخلي اسمكِ الكامل"
-              className="w-full h-11 px-3.5 rounded-xl bg-[#19191F] border border-white/10 text-sm text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
-            />
-          </div>
-
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <label htmlFor="reg-email" className="block text-xs font-medium text-[#B5B0A6]">
-                البريد الإلكتروني *
+              <label htmlFor="reg-name" className="block text-xs font-medium text-[#B5B0A6]">
+                الاسم الكامل *
               </label>
               <input
-                id="reg-email"
-                type="email"
-                dir="ltr"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@example.com"
-                className="w-full h-11 px-3.5 rounded-xl bg-[#19191F] border border-white/10 text-sm text-[#FAF8F5] text-right focus:outline-none focus:border-[#D4AF37]"
+                id="reg-name"
+                type="text"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="أدخلي اسمكِ الكامل"
+                className="w-full h-11 px-3.5 rounded-xl bg-[#19191F] border border-white/10 text-sm text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
               />
             </div>
 
             <div className="space-y-1.5">
               <label htmlFor="reg-phone" className="block text-xs font-medium text-[#B5B0A6]">
-                رقم الهاتف *
+                رقم الهاتف (واتساب) *
               </label>
               <input
                 id="reg-phone"
@@ -137,6 +133,59 @@ export const RegisterPage: React.FC = () => {
                 className="w-full h-11 px-3.5 rounded-xl bg-[#19191F] border border-white/10 text-sm text-[#FAF8F5] text-right focus:outline-none focus:border-[#D4AF37]"
               />
             </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="reg-email" className="block text-xs font-medium text-[#B5B0A6]">
+              البريد الإلكتروني (اختياري)
+            </label>
+            <input
+              id="reg-email"
+              type="email"
+              dir="ltr"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="name@example.com — لاستلام إشعارات واستعادة كلمة المرور"
+              className="w-full h-11 px-3.5 rounded-xl bg-[#19191F] border border-white/10 text-sm text-[#FAF8F5] text-right focus:outline-none focus:border-[#D4AF37]"
+            />
+          </div>
+
+          {/* Optional Preferred Shoe Size */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium text-[#B5B0A6]">مقاس الحذاء المعتاد (اختياري)</span>
+              {preferredSize && (
+                <button
+                  type="button"
+                  onClick={() => setPreferredSize('')}
+                  className="text-[#D4AF37] hover:underline"
+                >
+                  إلغاء التحديد
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-6 gap-2">
+              {SHOE_SIZES.map((sz) => {
+                const active = preferredSize === sz;
+                return (
+                  <button
+                    key={sz}
+                    type="button"
+                    onClick={() => setPreferredSize(active ? '' : sz)}
+                    className={`min-h-[40px] rounded-xl border text-xs font-bold tabular-nums transition-colors ${
+                      active
+                        ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0A0C]'
+                        : 'bg-[#19191F] border-white/10 text-[#FAF8F5] hover:border-[#D4AF37]/40'
+                    }`}
+                  >
+                    {sz}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-[#7C776E]">
+              يساعدنا حفظ مقاسكِ على إظهار القطع المتوفرة بمقاسكِ مباشرة أثناء التصفح.
+            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -169,17 +218,26 @@ export const RegisterPage: React.FC = () => {
             </div>
           </div>
 
-          <label className="flex items-start gap-3 pt-1 cursor-pointer min-h-[44px]">
+          <div className="flex items-start gap-3 pt-1 min-h-[44px]">
             <input
+              id="accept-terms-checkbox"
               type="checkbox"
               checked={acceptedTerms}
               onChange={(e) => setAcceptedTerms(e.target.checked)}
               className="mt-1 w-4 h-4 accent-[#D4AF37] rounded cursor-pointer"
             />
-            <span className="text-xs text-[#B5B0A6] leading-relaxed">
-              أوافق على الشروط والأحكام وسياسة الخصوصية الخاصة بمتجر PICASSO – بيكاسو.
-            </span>
-          </label>
+            <label htmlFor="accept-terms-checkbox" className="text-xs text-[#B5B0A6] leading-relaxed cursor-pointer">
+              أوافق على{' '}
+              <Link to="/terms" className="text-[#D4AF37] hover:underline">
+                الشروط والأحكام
+              </Link>{' '}
+              و{' '}
+              <Link to="/privacy" className="text-[#D4AF37] hover:underline">
+                سياسة الخصوصية
+              </Link>{' '}
+              الخاصة بمتجر PICASSO – بيكاسو.
+            </label>
+          </div>
 
           <button
             type="submit"

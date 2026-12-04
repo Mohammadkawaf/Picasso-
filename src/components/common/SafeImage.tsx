@@ -6,6 +6,7 @@ interface SafeImageProps {
   alt: string;
   className?: string;
   loading?: 'lazy' | 'eager';
+  onClick?: () => void;
 }
 
 export const SafeImage: React.FC<SafeImageProps> = ({
@@ -13,6 +14,7 @@ export const SafeImage: React.FC<SafeImageProps> = ({
   alt,
   className = '',
   loading = 'lazy',
+  onClick,
 }) => {
   const [hasError, setHasError] = useState(false);
 
@@ -36,6 +38,7 @@ export const SafeImage: React.FC<SafeImageProps> = ({
       alt={alt}
       loading={loading}
       referrerPolicy="no-referrer"
+      onClick={onClick}
       onError={() => setHasError(true)}
       className={className}
     />

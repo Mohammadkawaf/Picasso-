@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Lock, Mail } from 'lucide-react';
+import { Lock, PhoneCall } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { PicassoLogo } from '../../components/common/PicassoLogo';
 import { sanitizeRedirectPath } from '../../utils/authRedirect';
@@ -11,14 +11,14 @@ export const LoginPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const redirectTarget = sanitizeRedirectPath(searchParams.get('redirect'));
 
-  const [email, setEmail] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email.trim() || !password.trim()) {
-      setError('يرجى إدخال البريد الإلكتروني وكلمة المرور.');
+    if (!identifier.trim() || !password.trim()) {
+      setError('يرجى إدخال رقم الهاتف أو البريد الإلكتروني مع كلمة المرور.');
       showToast('يرجى تعبئة جميع الحقول المطلوبة', 'error');
       return;
     }
@@ -27,7 +27,7 @@ export const LoginPage: React.FC = () => {
       return;
     }
     setError('');
-    const ok = await loginWithPassword(email.trim(), password);
+    const ok = await loginWithPassword(identifier.trim(), password);
     if (ok) {
       navigate(redirectTarget || '/account', { replace: true });
     }
@@ -41,8 +41,8 @@ export const LoginPage: React.FC = () => {
           <h1 className="text-xl font-bold text-[#FAF8F5] pt-2">تسجيل الدخول</h1>
           <p className="text-xs text-[#B5B0A6]">
             {redirectTarget
-              ? 'سجّلي الدخول للعودة مباشرة إلى إتمام طلبكِ أو حجزكِ في بيكاسو.'
-              : 'أدخلي بياناتكِ للوصول إلى حسابكِ، طلباتكِ، وحجوزاتكِ في بيكاسو.'}
+              ? 'سجّلي الدخول برقم هاتفكِ أو بريدكِ للعودة مباشرة إلى إتمام طلبكِ أو حجزكِ في بيكاسو.'
+              : 'أدخلي رقم هاتفكِ أو بريدكِ الإلكتروني للوصول إلى حسابكِ وطلباتكِ في بيكاسو.'}
           </p>
         </div>
 
@@ -57,18 +57,19 @@ export const LoginPage: React.FC = () => {
           )}
 
           <div className="space-y-1.5">
-            <label htmlFor="login-email" className="block text-xs font-medium text-[#B5B0A6]">
-              البريد الإلكتروني
+            <label htmlFor="login-identifier" className="block text-xs font-medium text-[#B5B0A6]">
+              رقم الهاتف أو البريد الإلكتروني
             </label>
             <div className="relative">
-              <Mail className="w-4 h-4 text-[#7C776E] absolute right-3.5 top-1/2 -translate-y-1/2" />
+              <PhoneCall className="w-4 h-4 text-[#7C776E] absolute right-3.5 top-1/2 -translate-y-1/2" />
               <input
-                id="login-email"
-                type="email"
+                id="login-identifier"
+                type="text"
                 dir="ltr"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@example.com"
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                placeholder="09XX XXX XXX أو name@example.com"
+                autoComplete="username"
                 className="w-full h-11 pr-10 pl-3.5 rounded-xl bg-[#19191F] border border-white/10 text-sm text-[#FAF8F5] text-right focus:outline-none focus:border-[#D4AF37]"
               />
             </div>
@@ -94,6 +95,7 @@ export const LoginPage: React.FC = () => {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
+                autoComplete="current-password"
                 className="w-full h-11 pr-10 pl-3.5 rounded-xl bg-[#19191F] border border-white/10 text-sm text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
               />
             </div>

@@ -4,10 +4,9 @@ import { ShoppingBag, ArrowRight, MapPin, Loader2 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { formatSYP } from '../../utils/currency';
 import { SafeImage } from '../../components/common/SafeImage';
-import { STORE_OFFICIAL_ADDRESS } from '../../config/storeConfig';
 
 export const CheckoutRequestPage: React.FC = () => {
-  const { cart, user, isAuthLoading, isSupabaseEnabled, createOrderRequest, showToast } = useStore();
+  const { cart, user, isAuthLoading, isSupabaseEnabled, storeSettings, createOrderRequest, showToast } = useStore();
   const navigate = useNavigate();
 
   const [customerName, setCustomerName] = useState(user?.fullName || '');
@@ -74,7 +73,7 @@ export const CheckoutRequestPage: React.FC = () => {
         customerName: customerName.trim(),
         customerPhone: customerPhone.trim(),
         city,
-        address: address.trim() || `استلام من المتجر — ${STORE_OFFICIAL_ADDRESS}`,
+        address: address.trim() || `استلام من المتجر — ${storeSettings.officialPickupAddress}`,
         notes: notes.trim() || undefined,
         items: cart,
       });
@@ -145,7 +144,7 @@ export const CheckoutRequestPage: React.FC = () => {
             <MapPin className="w-4 h-4 text-[#D4AF37] shrink-0 mt-0.5" />
             <div>
               <p className="font-bold text-[#D4AF37] mb-0.5">الاستلام الأساسي من المتجر</p>
-              <p className="text-[#B5B0A6]">{STORE_OFFICIAL_ADDRESS}</p>
+              <p className="text-[#B5B0A6]">{storeSettings.officialPickupAddress}</p>
             </div>
           </div>
 
@@ -234,7 +233,7 @@ export const CheckoutRequestPage: React.FC = () => {
           <div className="pt-3 border-t border-white/[0.06] flex items-start gap-2 text-xs text-[#B5B0A6]">
             <MapPin className="w-4 h-4 text-[#D4AF37] shrink-0 mt-0.5" />
             <span>
-              عنوان متجر PICASSO الرسمي: <strong className="text-[#FAF8F5]">{STORE_OFFICIAL_ADDRESS}</strong>
+              عنوان متجر PICASSO الرسمي: <strong className="text-[#FAF8F5]">{storeSettings.officialPickupAddress}</strong>
             </span>
           </div>
         </div>

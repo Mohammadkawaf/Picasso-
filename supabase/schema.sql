@@ -73,11 +73,15 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   full_name text NOT NULL CHECK (char_length(trim(full_name)) >= 2),
   email text NOT NULL DEFAULT '',
   phone text NOT NULL DEFAULT '',
+  preferred_size text NOT NULL DEFAULT '',
   city text NOT NULL DEFAULT 'حلب',
   address text NOT NULL DEFAULT '',
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS preferred_size text NOT NULL DEFAULT '';
 
 DROP TRIGGER IF EXISTS trg_profiles_updated_at ON public.profiles;
 CREATE TRIGGER trg_profiles_updated_at
@@ -147,18 +151,7 @@ CREATE TRIGGER trg_products_updated_at
   BEFORE UPDATE ON public.products
   FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
--- (5) صور المنتجات
-CREATE TABLE IF NOT EXISTS public.product_images (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  product_id uuid NOT NULL REFERENCES public.products(id) ON DELETE CASCADE,
-  storage_path text NOT NULL DEFAULT '',
-  public_url text NOT NULL,
-  sort_order integer NOT NULL DEFAULT 0,
-  is_primary boolean NOT NULL DEFAULT false,
-  created_at timestamptz NOT NULL DEFAULT now()
-);
-
--- (6أ) ألوان المنتج
+-- (5أ) ألوان المنتج
 CREATE TABLE IF NOT EXISTS public.product_colors (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   product_id uuid NOT NULL REFERENCES public.products(id) ON DELETE CASCADE,
@@ -167,6 +160,21 @@ CREATE TABLE IF NOT EXISTS public.product_colors (
   sort_order integer NOT NULL DEFAULT 0,
   UNIQUE (product_id, name)
 );
+
+-- (5ب) صور المنتجات
+CREATE TABLE IF NOT EXISTS public.product_images (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  product_id uuid NOT NULL REFERENCES public.products(id) ON DELETE CASCADE,
+  color_id uuid REFERENCES public.product_colors(id) ON DELETE SET NULL,
+  storage_path text NOT NULL DEFAULT '',
+  public_url text NOT NULL,
+  sort_order integer NOT NULL DEFAULT 0,
+  is_primary boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.product_images
+  ADD COLUMN IF NOT EXISTS color_id uuid;
 
 -- (6ب) مقاسات المنتج
 CREATE TABLE IF NOT EXISTS public.product_sizes (
@@ -252,6 +260,7 @@ CREATE TABLE IF NOT EXISTS public.orders (
   ),
   user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
   reservation_id uuid UNIQUE REFERENCES public.reservations(id) ON DELETE SET NULL,
+  channel text NOT NULL DEFAULT 'online' CHECK (channel IN ('online', 'in_store')),
   customer_name text NOT NULL,
   customer_phone text NOT NULL,
   city text NOT NULL,
@@ -262,6 +271,9 @@ CREATE TABLE IF NOT EXISTS public.orders (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.orders
+  ADD COLUMN IF NOT EXISTS channel text NOT NULL DEFAULT 'online';
 
 DROP TRIGGER IF EXISTS trg_orders_updated_at ON public.orders;
 CREATE TRIGGER trg_orders_updated_at
@@ -315,6 +327,9 @@ CREATE TABLE IF NOT EXISTS public.store_settings (
   store_name text NOT NULL DEFAULT 'PICASSO – بيكاسو',
   official_pickup_address text NOT NULL DEFAULT 'حلب – سيف الدولة – جانب ملبوسات النملات',
   reservation_duration_hours integer NOT NULL DEFAULT 24 CHECK (reservation_duration_hours = 24),
+  contact_phone text NOT NULL DEFAULT '+963 11 334 8900',
+  contact_email text NOT NULL DEFAULT 'concierge@picasso-sy.com',
+  whatsapp_number text NOT NULL DEFAULT '',
   shamcash_account_holder text NOT NULL DEFAULT '',
   shamcash_account_number text NOT NULL DEFAULT '',
   shamcash_qr_storage_path text,
@@ -323,6 +338,13 @@ CREATE TABLE IF NOT EXISTS public.store_settings (
   updated_by uuid REFERENCES auth.users(id) ON DELETE SET NULL,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.store_settings
+  ADD COLUMN IF NOT EXISTS contact_phone text NOT NULL DEFAULT '+963 11 334 8900';
+ALTER TABLE public.store_settings
+  ADD COLUMN IF NOT EXISTS contact_email text NOT NULL DEFAULT 'concierge@picasso-sy.com';
+ALTER TABLE public.store_settings
+  ADD COLUMN IF NOT EXISTS whatsapp_number text NOT NULL DEFAULT '';
 
 INSERT INTO public.store_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 
@@ -354,6 +376,43 @@ CREATE TABLE IF NOT EXISTS public.admin_audit_logs (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- (16) تنبيهات توفر المقاسات والمنتجات (نبهيني عند التوفر)
+CREATE TABLE IF NOT EXISTS public.stock_alerts (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid REFERENCES public.profiles(id) ON DELETE CASCADE,
+  product_id uuid NOT NULL REFERENCES public.products(id) ON DELETE CASCADE,
+  color_id uuid REFERENCES public.product_colors(id) ON DELETE SET NULL,
+  size_label text NOT NULL DEFAULT '',
+  contact_phone text NOT NULL,
+  status text NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'notified', 'cancelled')),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- (17) دفتر حركات المخزون الفعلي (سجل أسباب تغيّر الكمية)
+CREATE TABLE IF NOT EXISTS public.inventory_movements (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  product_id uuid REFERENCES public.products(id) ON DELETE SET NULL,
+  variant_id uuid REFERENCES public.product_variants(id) ON DELETE SET NULL,
+  actor_user_id uuid REFERENCES auth.users(id) ON DELETE SET NULL,
+  movement_type text NOT NULL CHECK (
+    movement_type IN (
+      'online_order_confirmed',
+      'in_store_sale',
+      'restock',
+      'adjustment',
+      'reservation_hold',
+      'reservation_release',
+      'initial_stock'
+    )
+  ),
+  quantity_delta integer NOT NULL,
+  unit_price_syp bigint NOT NULL DEFAULT 0,
+  product_name_snapshot text NOT NULL DEFAULT '',
+  variant_label_snapshot text NOT NULL DEFAULT '',
+  note text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
 -- ---------------------------------------------------------------------
 -- 4. INDEXES
 -- ---------------------------------------------------------------------
@@ -365,6 +424,8 @@ CREATE INDEX IF NOT EXISTS idx_reservations_active_exp ON public.reservations(ex
 CREATE INDEX IF NOT EXISTS idx_reservations_user ON public.reservations(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_transfer_proofs_order ON public.transfer_proofs(order_id);
 CREATE INDEX IF NOT EXISTS idx_notifications_user ON public.notifications(recipient_user_id, is_read, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_stock_alerts_product ON public.stock_alerts(product_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_inventory_movements_created ON public.inventory_movements(created_at DESC);
 
 -- ---------------------------------------------------------------------
 -- 5. SECURITY HELPERS & USER PROFILE SYNC
@@ -415,7 +476,7 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 BEGIN
-  INSERT INTO public.profiles (id, full_name, email, phone)
+  INSERT INTO public.profiles (id, full_name, email, phone, preferred_size)
   VALUES (
     NEW.id,
     COALESCE(
@@ -424,7 +485,8 @@ BEGIN
       'عميلة بيكاسو'
     ),
     COALESCE(NEW.email, ''),
-    COALESCE(NEW.raw_user_meta_data->>'phone', '')
+    COALESCE(NEW.raw_user_meta_data->>'phone', ''),
+    COALESCE(NEW.raw_user_meta_data->>'preferred_size', '')
   )
   ON CONFLICT (id) DO NOTHING;
 
@@ -891,7 +953,7 @@ BEGIN
     WHERE id = p_proof_id
     RETURNING * INTO v_proof;
 
-    FOR v_item IN SELECT variant_id, quantity FROM public.order_items WHERE order_id = v_order.id
+    FOR v_item IN SELECT variant_id, quantity, product_id, product_name_snapshot, color_name_snapshot, size_snapshot, unit_price_snapshot FROM public.order_items WHERE order_id = v_order.id
     LOOP
       IF v_item.variant_id IS NOT NULL THEN
         UPDATE public.product_variants
@@ -899,6 +961,18 @@ BEGIN
           stock_quantity = GREATEST(0, stock_quantity - v_item.quantity),
           reserved_quantity = GREATEST(0, reserved_quantity - v_item.quantity)
         WHERE id = v_item.variant_id;
+
+        INSERT INTO public.inventory_movements (
+          product_id, variant_id, actor_user_id, movement_type, quantity_delta,
+          unit_price_syp, product_name_snapshot, variant_label_snapshot, note
+        )
+        VALUES (
+          v_item.product_id, v_item.variant_id, v_uid, 'online_order_confirmed',
+          -v_item.quantity, COALESCE(v_item.unit_price_snapshot, 0),
+          COALESCE(v_item.product_name_snapshot, ''),
+          trim(COALESCE(v_item.color_name_snapshot, '') || COALESCE(' · ' || v_item.size_snapshot, '')),
+          'طلب إلكتروني مؤكد رقم ' || v_order.order_number
+        );
       END IF;
     END LOOP;
 
@@ -1244,6 +1318,718 @@ BEGIN
 END;
 $$;
 
+-- ترقية مستخدم مسجل أو تعيين مشرف بالبريد الإلكتروني من لوحة المدير العام مباشرة
+CREATE OR REPLACE FUNCTION public.admin_assign_staff_by_email(
+  p_email text,
+  p_role public.admin_role_enum DEFAULT 'supervisor',
+  p_full_name text DEFAULT NULL,
+  p_phone text DEFAULT NULL
+)
+RETURNS public.staff_members
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_clean_email text := lower(trim(COALESCE(p_email, '')));
+  v_target_user_id uuid;
+  v_profile record;
+  v_staff public.staff_members;
+BEGIN
+  IF NOT public.is_manager() THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  IF char_length(v_clean_email) < 5 OR position('@' IN v_clean_email) = 0 THEN
+    RAISE EXCEPTION 'Valid email is required';
+  END IF;
+
+  SELECT id, full_name, phone INTO v_profile
+  FROM public.profiles
+  WHERE lower(email) = v_clean_email
+  LIMIT 1;
+
+  v_target_user_id := v_profile.id;
+  IF v_target_user_id IS NULL THEN
+    SELECT id INTO v_target_user_id
+    FROM auth.users
+    WHERE lower(email) = v_clean_email
+    LIMIT 1;
+  END IF;
+
+  INSERT INTO public.staff_members (
+    user_id, full_name, email, phone, role, is_active, created_by
+  )
+  VALUES (
+    v_target_user_id,
+    COALESCE(NULLIF(trim(COALESCE(p_full_name, '')), ''), NULLIF(v_profile.full_name, ''), split_part(v_clean_email, '@', 1)),
+    v_clean_email,
+    COALESCE(NULLIF(trim(COALESCE(p_phone, '')), ''), COALESCE(v_profile.phone, '')),
+    p_role,
+    true,
+    v_uid
+  )
+  ON CONFLICT (email) DO UPDATE SET
+    user_id = COALESCE(public.staff_members.user_id, EXCLUDED.user_id),
+    full_name = CASE
+      WHEN NULLIF(trim(COALESCE(p_full_name, '')), '') IS NOT NULL THEN trim(p_full_name)
+      ELSE public.staff_members.full_name
+    END,
+    phone = CASE
+      WHEN NULLIF(trim(COALESCE(p_phone, '')), '') IS NOT NULL THEN trim(p_phone)
+      ELSE public.staff_members.phone
+    END,
+    role = p_role,
+    is_active = true
+  RETURNING * INTO v_staff;
+
+  INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, new_data)
+  VALUES (
+    v_uid,
+    'manager',
+    'assign_staff',
+    'staff',
+    v_staff.id::text,
+    jsonb_build_object('email', v_clean_email, 'role', p_role, 'linked', v_target_user_id IS NOT NULL)
+  );
+
+  RETURN v_staff;
+END;
+$$;
+
+-- تعديل الدور الوظيفي لعضو إداري (مشرف <-> مدير عام)
+CREATE OR REPLACE FUNCTION public.admin_update_staff_role(
+  p_staff_id uuid,
+  p_role public.admin_role_enum
+)
+RETURNS public.staff_members
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_staff public.staff_members;
+BEGIN
+  IF NOT public.is_manager() THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  UPDATE public.staff_members
+  SET role = p_role
+  WHERE id = p_staff_id
+  RETURNING * INTO v_staff;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Staff member not found';
+  END IF;
+
+  INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, new_data)
+  VALUES (v_uid, 'manager', 'update_staff_role', 'staff', v_staff.id::text, jsonb_build_object('role', p_role));
+
+  RETURN v_staff;
+END;
+$$;
+
+-- تحديث كمية المخزون التفصيلية لمتغير محدد (لون + مقاس)
+CREATE OR REPLACE FUNCTION public.admin_upsert_variant_stock(
+  p_variant_id uuid,
+  p_stock_quantity integer
+)
+RETURNS public.product_variants
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_old_stock integer;
+  v_new_stock integer;
+  v_variant public.product_variants;
+  v_meta record;
+BEGIN
+  IF NOT public.is_manager() THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  SELECT pv.stock_quantity, p.name AS product_name, p.price, pc.name AS color_name, ps.size_label
+  INTO v_meta
+  FROM public.product_variants pv
+  JOIN public.products p ON p.id = pv.product_id
+  JOIN public.product_colors pc ON pc.id = pv.color_id
+  LEFT JOIN public.product_sizes ps ON ps.id = pv.size_id
+  WHERE pv.id = p_variant_id
+  FOR UPDATE OF pv;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Variant not found';
+  END IF;
+
+  v_old_stock := v_meta.stock_quantity;
+
+  UPDATE public.product_variants
+  SET stock_quantity = GREATEST(reserved_quantity, GREATEST(0, p_stock_quantity))
+  WHERE id = p_variant_id
+  RETURNING * INTO v_variant;
+
+  v_new_stock := v_variant.stock_quantity;
+  IF v_new_stock <> v_old_stock THEN
+    INSERT INTO public.inventory_movements (
+      product_id, variant_id, actor_user_id, movement_type, quantity_delta,
+      unit_price_syp, product_name_snapshot, variant_label_snapshot, note
+    )
+    VALUES (
+      v_variant.product_id,
+      v_variant.id,
+      v_uid,
+      CASE WHEN v_new_stock > v_old_stock THEN 'restock' ELSE 'adjustment' END,
+      v_new_stock - v_old_stock,
+      COALESCE(v_meta.price, 0),
+      COALESCE(v_meta.product_name, ''),
+      trim(COALESCE(v_meta.color_name, '') || COALESCE(' · ' || v_meta.size_label, '')),
+      'تعديل يدوي من جرد المخزون (' || v_old_stock::text || ' → ' || v_new_stock::text || ')'
+    );
+  END IF;
+
+  INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, new_data)
+  VALUES (v_uid, 'manager', 'update_variant_stock', 'product_variant', v_variant.id::text, jsonb_build_object('stock_quantity', v_variant.stock_quantity));
+
+  RETURN v_variant;
+END;
+$$;
+
+-- إضافة لون جديد لمنتج قائم مع ربط صورته وتوليد متغيرات المقاسات
+CREATE OR REPLACE FUNCTION public.admin_add_product_color(
+  p_product_id uuid,
+  p_color_name text,
+  p_color_hex text,
+  p_image_url text DEFAULT NULL,
+  p_image_storage_path text DEFAULT '',
+  p_initial_stock integer DEFAULT 0
+)
+RETURNS public.product_colors
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_product public.products;
+  v_color public.product_colors;
+  v_size record;
+  v_has_sizes boolean := false;
+  v_safe_stock integer := GREATEST(0, COALESCE(p_initial_stock, 0));
+BEGIN
+  IF NOT public.is_manager() THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  SELECT * INTO v_product FROM public.products WHERE id = p_product_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Product not found';
+  END IF;
+
+  INSERT INTO public.product_colors (product_id, name, hex, sort_order)
+  VALUES (
+    p_product_id,
+    trim(p_color_name),
+    upper(trim(p_color_hex)),
+    COALESCE((SELECT max(sort_order) + 1 FROM public.product_colors WHERE product_id = p_product_id), 0)
+  )
+  RETURNING * INTO v_color;
+
+  IF p_image_url IS NOT NULL AND char_length(trim(p_image_url)) > 0 THEN
+    INSERT INTO public.product_images (product_id, color_id, storage_path, public_url, sort_order, is_primary)
+    VALUES (
+      p_product_id,
+      v_color.id,
+      COALESCE(p_image_storage_path, ''),
+      trim(p_image_url),
+      COALESCE((SELECT max(sort_order) + 1 FROM public.product_images WHERE product_id = p_product_id), 1),
+      false
+    );
+  END IF;
+
+  FOR v_size IN
+    SELECT id, size_label FROM public.product_sizes WHERE product_id = p_product_id ORDER BY sort_order ASC
+  LOOP
+    v_has_sizes := true;
+    INSERT INTO public.product_variants (product_id, color_id, size_id, sku_variant, stock_quantity)
+    VALUES (
+      p_product_id,
+      v_color.id,
+      v_size.id,
+      v_product.sku || '-' || substr(v_color.id::text, 1, 4) || '-' || v_size.size_label,
+      v_safe_stock
+    );
+  END LOOP;
+
+  IF NOT v_has_sizes THEN
+    INSERT INTO public.product_variants (product_id, color_id, size_id, sku_variant, stock_quantity)
+    VALUES (
+      p_product_id,
+      v_color.id,
+      NULL,
+      v_product.sku || '-' || substr(v_color.id::text, 1, 4) || '-STD',
+      v_safe_stock
+    );
+  END IF;
+
+  INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, new_data)
+  VALUES (v_uid, 'manager', 'add_product_color', 'product', p_product_id::text, jsonb_build_object('color', v_color.name, 'hex', v_color.hex));
+
+  RETURN v_color;
+END;
+$$;
+
+-- إضافة صورة إضافية للمنتج (مع ربط اختياري باللون)
+CREATE OR REPLACE FUNCTION public.admin_add_product_image(
+  p_product_id uuid,
+  p_image_url text,
+  p_storage_path text DEFAULT '',
+  p_color_id uuid DEFAULT NULL,
+  p_is_primary boolean DEFAULT false
+)
+RETURNS public.product_images
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_img public.product_images;
+BEGIN
+  IF NOT public.is_manager() THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  IF p_is_primary THEN
+    UPDATE public.product_images SET is_primary = false WHERE product_id = p_product_id;
+  END IF;
+
+  INSERT INTO public.product_images (product_id, color_id, storage_path, public_url, sort_order, is_primary)
+  VALUES (
+    p_product_id,
+    p_color_id,
+    COALESCE(p_storage_path, ''),
+    trim(p_image_url),
+    COALESCE((SELECT max(sort_order) + 1 FROM public.product_images WHERE product_id = p_product_id), 0),
+    p_is_primary
+  )
+  RETURNING * INTO v_img;
+
+  RETURN v_img;
+END;
+$$;
+
+-- حذف صورة من المنتج (مع الإبقاء على صورة واحدة على الأقل)
+CREATE OR REPLACE FUNCTION public.admin_delete_product_image(p_image_id uuid)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_img public.product_images;
+  v_count integer;
+BEGIN
+  IF NOT public.is_manager() THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  SELECT * INTO v_img FROM public.product_images WHERE id = p_image_id;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+
+  SELECT count(*) INTO v_count FROM public.product_images WHERE product_id = v_img.product_id;
+  IF v_count <= 1 THEN
+    RAISE EXCEPTION 'Product must keep at least one image';
+  END IF;
+
+  DELETE FROM public.product_images WHERE id = p_image_id;
+END;
+$$;
+
+-- البحث الآمن عن بريد الحساب انطلاقاً من رقم الهاتف لتسجيل الدخول بالهاتف أو البريد
+CREATE OR REPLACE FUNCTION public.resolve_login_email(p_identifier text)
+RETURNS text
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_clean text := trim(COALESCE(p_identifier, ''));
+  v_digits text := regexp_replace(v_clean, '\D', '', 'g');
+  v_tail text;
+  v_email text;
+BEGIN
+  IF position('@' IN v_clean) > 0 THEN
+    RETURN lower(v_clean);
+  END IF;
+
+  IF char_length(v_digits) < 8 THEN
+    RETURN NULL;
+  END IF;
+
+  v_tail := right(v_digits, 9);
+
+  SELECT email INTO v_email
+  FROM public.profiles
+  WHERE char_length(regexp_replace(phone, '\D', '', 'g')) >= 8
+    AND right(regexp_replace(phone, '\D', '', 'g'), 9) = v_tail
+    AND char_length(trim(email)) > 0
+  ORDER BY updated_at DESC
+  LIMIT 1;
+
+  RETURN lower(NULLIF(trim(COALESCE(v_email, '')), ''));
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.resolve_login_email(text) TO anon, authenticated;
+
+-- تسجيل طلب تنبيه عند توفر مقاس أو منتج نافد (نبهيني عند التوفر)
+CREATE OR REPLACE FUNCTION public.submit_stock_alert(
+  p_product_id uuid,
+  p_color_id uuid DEFAULT NULL,
+  p_size_label text DEFAULT '',
+  p_contact_phone text DEFAULT ''
+)
+RETURNS public.stock_alerts
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_phone text := trim(COALESCE(p_contact_phone, ''));
+  v_product_name text;
+  v_alert public.stock_alerts;
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'Authentication required';
+  END IF;
+
+  IF char_length(v_phone) < 7 THEN
+    RAISE EXCEPTION 'Valid phone number is required';
+  END IF;
+
+  SELECT name INTO v_product_name FROM public.products WHERE id = p_product_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Product not found';
+  END IF;
+
+  INSERT INTO public.stock_alerts (user_id, product_id, color_id, size_label, contact_phone, status)
+  VALUES (v_uid, p_product_id, p_color_id, COALESCE(trim(p_size_label), ''), v_phone, 'waiting')
+  RETURNING * INTO v_alert;
+
+  INSERT INTO public.notifications (target_staff_role, type, title, body, reference_type, reference_id)
+  VALUES (
+    'supervisor',
+    'stock_alert',
+    'طلب تنبيه توفر منتج',
+    'عميلة طلبت تنبيهها عند توفر "' || v_product_name || '"' ||
+      CASE WHEN char_length(trim(COALESCE(p_size_label, ''))) > 0 THEN ' (مقاس ' || trim(p_size_label) || ')' ELSE '' END,
+    'product',
+    p_product_id
+  );
+
+  RETURN v_alert;
+END;
+$$;
+
+-- تحديث حالة تنبيه التوفر بعد التواصل مع العميلة
+CREATE OR REPLACE FUNCTION public.update_stock_alert_status(
+  p_alert_id uuid,
+  p_status text
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF NOT public.is_active_staff() THEN
+    RAISE EXCEPTION 'Staff permission required';
+  END IF;
+
+  IF p_status NOT IN ('waiting', 'notified', 'cancelled') THEN
+    RAISE EXCEPTION 'Invalid status';
+  END IF;
+
+  UPDATE public.stock_alerts SET status = p_status WHERE id = p_alert_id;
+END;
+$$;
+
+-- تثبيت بيع مباشر داخل المحل (POS) — خصم فوري من المخزون وتسجيل طلب مكتمل وحركة مخزون
+CREATE OR REPLACE FUNCTION public.record_in_store_sale(
+  p_variant_id uuid,
+  p_quantity integer DEFAULT 1,
+  p_customer_name text DEFAULT 'زبونة المحل',
+  p_customer_phone text DEFAULT '—',
+  p_notes text DEFAULT ''
+)
+RETURNS public.orders
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_role public.admin_role_enum := public.current_staff_role();
+  v_qty integer := GREATEST(1, COALESCE(p_quantity, 1));
+  v_variant record;
+  v_img text;
+  v_pickup text;
+  v_order public.orders;
+BEGIN
+  IF v_role IS NULL OR v_uid IS NULL THEN
+    RAISE EXCEPTION 'Staff permission required';
+  END IF;
+
+  SELECT
+    pv.id AS variant_id,
+    pv.stock_quantity,
+    pv.reserved_quantity,
+    pv.is_active AS variant_active,
+    p.id AS product_id,
+    p.sku,
+    p.name AS product_name,
+    p.price AS unit_price,
+    p.is_active AS product_active,
+    pc.name AS color_name,
+    pc.hex AS color_hex,
+    ps.size_label
+  INTO v_variant
+  FROM public.product_variants pv
+  JOIN public.products p ON p.id = pv.product_id
+  JOIN public.product_colors pc ON pc.id = pv.color_id
+  LEFT JOIN public.product_sizes ps ON ps.id = pv.size_id
+  WHERE pv.id = p_variant_id
+  FOR UPDATE OF pv;
+
+  IF NOT FOUND OR NOT v_variant.variant_active OR NOT v_variant.product_active THEN
+    RAISE EXCEPTION 'Product variant unavailable';
+  END IF;
+
+  IF (v_variant.stock_quantity - v_variant.reserved_quantity) < v_qty THEN
+    RAISE EXCEPTION 'Insufficient available stock for in-store sale';
+  END IF;
+
+  UPDATE public.product_variants
+  SET stock_quantity = stock_quantity - v_qty
+  WHERE id = p_variant_id;
+
+  SELECT COALESCE(
+    (SELECT public_url FROM public.product_images WHERE product_id = v_variant.product_id ORDER BY is_primary DESC, sort_order ASC LIMIT 1),
+    ''
+  ) INTO v_img;
+
+  SELECT official_pickup_address INTO v_pickup FROM public.store_settings WHERE id = 1;
+
+  INSERT INTO public.profiles (id, full_name, email, phone)
+  VALUES (v_uid, 'طاقم متجر بيكاسو', '', '')
+  ON CONFLICT (id) DO NOTHING;
+
+  INSERT INTO public.orders (
+    user_id, channel, customer_name, customer_phone, city, address, notes, total_amount, status
+  )
+  VALUES (
+    v_uid,
+    'in_store',
+    COALESCE(NULLIF(trim(p_customer_name), ''), 'زبونة المحل'),
+    COALESCE(NULLIF(trim(p_customer_phone), ''), '—'),
+    'حلب',
+    COALESCE(v_pickup, 'حلب – سيف الدولة – جانب ملبوسات النملات'),
+    COALESCE(NULLIF(trim(p_notes), ''), 'بيع مباشر من نقطة بيع المتجر'),
+    v_variant.unit_price * v_qty,
+    'completed'
+  )
+  RETURNING * INTO v_order;
+
+  INSERT INTO public.order_items (
+    order_id, product_id, variant_id,
+    product_name_snapshot, sku_snapshot,
+    color_name_snapshot, color_hex_snapshot, size_snapshot,
+    image_url_snapshot, unit_price_snapshot, quantity
+  )
+  VALUES (
+    v_order.id, v_variant.product_id, v_variant.variant_id,
+    v_variant.product_name, v_variant.sku,
+    v_variant.color_name, v_variant.color_hex, v_variant.size_label,
+    v_img, v_variant.unit_price, v_qty
+  );
+
+  INSERT INTO public.inventory_movements (
+    product_id, variant_id, actor_user_id, movement_type, quantity_delta,
+    unit_price_syp, product_name_snapshot, variant_label_snapshot, note
+  )
+  VALUES (
+    v_variant.product_id, v_variant.variant_id, v_uid, 'in_store_sale',
+    -v_qty, v_variant.unit_price, v_variant.product_name,
+    trim(v_variant.color_name || COALESCE(' · ' || v_variant.size_label, '')),
+    'بيع مباشر في المحل — فاتورة ' || v_order.order_number
+  );
+
+  INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, new_data)
+  VALUES (
+    v_uid, v_role, 'in_store_sale', 'order', v_order.id::text,
+    jsonb_build_object('order_number', v_order.order_number, 'total', v_order.total_amount, 'qty', v_qty)
+  );
+
+  RETURN v_order;
+END;
+$$;
+
+-- إنشاء منتج كامل بمصفوفة ألوان × مقاسات وصور متعددة في خطوة واحدة (30 ثانية)
+CREATE OR REPLACE FUNCTION public.admin_create_product_matrix(
+  p_sku text,
+  p_category_id uuid,
+  p_name text,
+  p_description text,
+  p_price bigint,
+  p_old_price bigint DEFAULT NULL,
+  p_material text DEFAULT '',
+  p_images jsonb DEFAULT '[]'::jsonb,
+  p_colors jsonb DEFAULT '[]'::jsonb,
+  p_sizes text[] DEFAULT NULL,
+  p_matrix jsonb DEFAULT '[]'::jsonb
+)
+RETURNS public.products
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_product public.products;
+  v_color_ids uuid[] := ARRAY[]::uuid[];
+  v_size_ids jsonb := '{}'::jsonb;
+  v_color_item jsonb;
+  v_color_id uuid;
+  v_size_label text;
+  v_size_id uuid;
+  v_img_item jsonb;
+  v_mat_item jsonb;
+  v_idx integer := 0;
+  v_c_idx integer;
+  v_qty integer;
+  v_total_added integer := 0;
+BEGIN
+  IF NOT public.is_manager() THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  INSERT INTO public.products (sku, category_id, name, description, price, old_price, material, is_new, is_active)
+  VALUES (
+    trim(p_sku),
+    p_category_id,
+    trim(p_name),
+    COALESCE(trim(p_description), ''),
+    p_price,
+    p_old_price,
+    COALESCE(trim(p_material), ''),
+    true,
+    true
+  )
+  RETURNING * INTO v_product;
+
+  -- Images
+  v_idx := 0;
+  FOR v_img_item IN SELECT * FROM jsonb_array_elements(COALESCE(p_images, '[]'::jsonb))
+  LOOP
+    INSERT INTO public.product_images (product_id, storage_path, public_url, sort_order, is_primary)
+    VALUES (
+      v_product.id,
+      COALESCE(v_img_item->>'storage_path', ''),
+      trim(v_img_item->>'public_url'),
+      v_idx,
+      COALESCE((v_img_item->>'is_primary')::boolean, v_idx = 0)
+    );
+    v_idx := v_idx + 1;
+  END LOOP;
+
+  -- Colors
+  v_idx := 0;
+  FOR v_color_item IN SELECT * FROM jsonb_array_elements(COALESCE(p_colors, '[]'::jsonb))
+  LOOP
+    INSERT INTO public.product_colors (product_id, name, hex, sort_order)
+    VALUES (
+      v_product.id,
+      COALESCE(NULLIF(trim(v_color_item->>'name'), ''), 'أسود ملكي'),
+      COALESCE(NULLIF(trim(v_color_item->>'hex'), ''), '#141416'),
+      v_idx
+    )
+    RETURNING id INTO v_color_id;
+    v_color_ids := array_append(v_color_ids, v_color_id);
+    v_idx := v_idx + 1;
+  END LOOP;
+
+  IF array_length(v_color_ids, 1) IS NULL THEN
+    INSERT INTO public.product_colors (product_id, name, hex, sort_order)
+    VALUES (v_product.id, 'أسود ملكي', '#141416', 0)
+    RETURNING id INTO v_color_id;
+    v_color_ids := array_append(v_color_ids, v_color_id);
+  END IF;
+
+  -- Sizes
+  IF p_sizes IS NOT NULL AND array_length(p_sizes, 1) > 0 THEN
+    v_idx := 0;
+    FOREACH v_size_label IN ARRAY p_sizes
+    LOOP
+      INSERT INTO public.product_sizes (product_id, size_label, sort_order)
+      VALUES (v_product.id, v_size_label, v_idx)
+      RETURNING id INTO v_size_id;
+      v_size_ids := jsonb_set(v_size_ids, ARRAY[v_size_label], to_jsonb(v_size_id::text));
+      v_idx := v_idx + 1;
+    END LOOP;
+  END IF;
+
+  -- Matrix Variants
+  FOR v_mat_item IN SELECT * FROM jsonb_array_elements(COALESCE(p_matrix, '[]'::jsonb))
+  LOOP
+    v_c_idx := COALESCE((v_mat_item->>'color_index')::integer, 0) + 1;
+    IF v_c_idx < 1 OR v_c_idx > array_length(v_color_ids, 1) THEN
+      CONTINUE;
+    END IF;
+    v_color_id := v_color_ids[v_c_idx];
+    v_size_label := NULLIF(trim(COALESCE(v_mat_item->>'size_label', '')), '');
+    v_size_id := CASE
+      WHEN v_size_label IS NOT NULL AND v_size_ids ? v_size_label THEN (v_size_ids->>v_size_label)::uuid
+      ELSE NULL
+    END;
+    v_qty := GREATEST(0, COALESCE((v_mat_item->>'stock_quantity')::integer, 0));
+    v_total_added := v_total_added + v_qty;
+
+    INSERT INTO public.product_variants (product_id, color_id, size_id, sku_variant, stock_quantity)
+    VALUES (
+      v_product.id,
+      v_color_id,
+      v_size_id,
+      v_product.sku || '-C' || v_c_idx::text || COALESCE('-' || v_size_label, '-STD'),
+      v_qty
+    )
+    ON CONFLICT DO NOTHING;
+  END LOOP;
+
+  IF v_total_added > 0 THEN
+    INSERT INTO public.inventory_movements (
+      product_id, actor_user_id, movement_type, quantity_delta,
+      unit_price_syp, product_name_snapshot, variant_label_snapshot, note
+    )
+    VALUES (
+      v_product.id, v_uid, 'initial_stock', v_total_added, v_product.price,
+      v_product.name, 'مصفوفة الألوان والمقاسات', 'رصيد افتتاحي عند إضافة المنتج'
+    );
+  END IF;
+
+  INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, new_data)
+  VALUES (v_uid, 'manager', 'create_product_matrix', 'product', v_product.id::text, jsonb_build_object('sku', v_product.sku, 'name', v_product.name, 'initial_stock', v_total_added));
+
+  RETURN v_product;
+END;
+$$;
+
 -- ---------------------------------------------------------------------
 -- 7. ROW LEVEL SECURITY (RLS) POLICIES
 -- ---------------------------------------------------------------------
@@ -1405,6 +2191,28 @@ DROP POLICY IF EXISTS "audit_logs_manager_read_only" ON public.admin_audit_logs;
 CREATE POLICY "audit_logs_manager_read_only" ON public.admin_audit_logs
   FOR SELECT USING (public.is_manager());
 
+-- Stock Alerts (نبهيني عند التوفر)
+ALTER TABLE public.stock_alerts ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "stock_alerts_own_or_staff" ON public.stock_alerts;
+CREATE POLICY "stock_alerts_own_or_staff" ON public.stock_alerts
+  FOR SELECT USING (auth.uid() = user_id OR public.is_active_staff());
+
+DROP POLICY IF EXISTS "stock_alerts_insert_own" ON public.stock_alerts;
+CREATE POLICY "stock_alerts_insert_own" ON public.stock_alerts
+  FOR INSERT WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "stock_alerts_staff_update" ON public.stock_alerts;
+CREATE POLICY "stock_alerts_staff_update" ON public.stock_alerts
+  FOR UPDATE USING (public.is_active_staff()) WITH CHECK (public.is_active_staff());
+
+-- Inventory Movements Ledger (قراءة للطاقم الإداري فقط)
+ALTER TABLE public.inventory_movements ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "inventory_movements_staff_read" ON public.inventory_movements;
+CREATE POLICY "inventory_movements_staff_read" ON public.inventory_movements
+  FOR SELECT USING (public.is_active_staff());
+
 -- ---------------------------------------------------------------------
 -- 8. SUPABASE STORAGE BUCKETS & POLICIES
 -- ---------------------------------------------------------------------
@@ -1442,3 +2250,44 @@ CREATE POLICY "transfer_receipts_private_read" ON storage.objects
       OR public.is_active_staff()
     )
   );
+
+-- ---------------------------------------------------------------------
+-- 9. SUPABASE REALTIME PUBLICATION
+-- ---------------------------------------------------------------------
+ALTER TABLE public.orders REPLICA IDENTITY FULL;
+ALTER TABLE public.transfer_proofs REPLICA IDENTITY FULL;
+ALTER TABLE public.reservations REPLICA IDENTITY FULL;
+ALTER TABLE public.notifications REPLICA IDENTITY FULL;
+ALTER TABLE public.product_variants REPLICA IDENTITY FULL;
+ALTER TABLE public.products REPLICA IDENTITY FULL;
+ALTER TABLE public.categories REPLICA IDENTITY FULL;
+ALTER TABLE public.store_settings REPLICA IDENTITY FULL;
+ALTER TABLE public.stock_alerts REPLICA IDENTITY FULL;
+ALTER TABLE public.inventory_movements REPLICA IDENTITY FULL;
+
+DO $$
+DECLARE
+  v_tbl text;
+  v_tables text[] := ARRAY[
+    'orders',
+    'transfer_proofs',
+    'reservations',
+    'notifications',
+    'product_variants',
+    'products',
+    'categories',
+    'store_settings',
+    'stock_alerts',
+    'inventory_movements'
+  ];
+BEGIN
+  FOREACH v_tbl IN ARRAY v_tables
+  LOOP
+    BEGIN
+      EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', v_tbl);
+    EXCEPTION
+      WHEN duplicate_object THEN NULL;
+      WHEN undefined_object THEN NULL;
+    END;
+  END LOOP;
+END $$;

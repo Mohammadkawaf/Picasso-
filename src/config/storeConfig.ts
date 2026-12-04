@@ -1,9 +1,18 @@
-import { Order, Product, ShamCashSettings } from '../types';
+import { Order, Product, ShamCashSettings, StoreSettings } from '../types';
 import { formatSYP } from '../utils/currency';
 
 export const STORE_OFFICIAL_ADDRESS = 'حلب – سيف الدولة – جانب ملبوسات النملات';
 
 export const RESERVATION_DURATION_HOURS = 24;
+
+export const DEFAULT_STORE_SETTINGS: StoreSettings = {
+  storeName: 'PICASSO – بيكاسو',
+  officialPickupAddress: STORE_OFFICIAL_ADDRESS,
+  reservationDurationHours: RESERVATION_DURATION_HOURS,
+  contactPhone: '+963 11 334 8900',
+  contactEmail: 'concierge@picasso-sy.com',
+  whatsappNumber: '',
+};
 
 export const EMPTY_SHAMCASH_SETTINGS: ShamCashSettings = {
   accountHolderName: '',
@@ -40,7 +49,6 @@ export function canSubmitTransferProof(payload: {
 
 /**
  * Computes reservation expiration timestamps from a base timestamp.
- * In Phase 2 (Supabase), `baseTimestampIso` will come directly from the database server time (`created_at`).
  */
 export function computeReservationExpiry(
   baseTimestampIso?: string,
@@ -101,7 +109,10 @@ export function normalizeWhatsAppPhone(phone: string): string {
   return digits;
 }
 
-export function formatWhatsAppPaymentConfirmationText(order: Order): string {
+export function formatWhatsAppPaymentConfirmationText(
+  order: Order,
+  pickupAddress: string = STORE_OFFICIAL_ADDRESS
+): string {
   const itemsText = order.items
     .map((item, idx) => {
       const details = [
@@ -125,14 +136,43 @@ export function formatWhatsAppPaymentConfirmationText(order: Order): string {
     '• *تفاصيل الطلب:*',
     itemsText,
     `• *المبلغ المدفوع:* ${formatSYP(order.totalAmount)}`,
-    `• *عنوان الاستلام الرسمي:* ${STORE_OFFICIAL_ADDRESS}`,
+    `• *عنوان الاستلام الرسمي:* ${pickupAddress}`,
     '',
     'بانتظار تشريفكِ لاستلام طلبكِ في متجر PICASSO 💛',
   ].join('\n');
 }
 
-export function buildWhatsAppPaymentConfirmationUrl(order: Order): string {
+export function buildWhatsAppPaymentConfirmationUrl(
+  order: Order,
+  pickupAddress: string = STORE_OFFICIAL_ADDRESS
+): string {
   const phone = normalizeWhatsAppPhone(order.customerPhone);
-  const text = encodeURIComponent(formatWhatsAppPaymentConfirmationText(order));
+  const text = encodeURIComponent(formatWhatsAppPaymentConfirmationText(order, pickupAddress));
   return phone ? `https://wa.me/${phone}?text=${text}` : `https://wa.me/?text=${text}`;
 }
+
+export function buildStoreWhatsAppSupportUrl(whatsappNumber: string, message?: string): string {
+  const phone = normalizeWhatsAppPhone(whatsappNumber);
+  const text = message ? `?text=${encodeURIComponent(message)}` : '';
+  return phone ? `https://wa.me/${phone}${text}` : `https://wa.me/${text}`;
+}
+
+export function isEmailIdentifier(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+}
+
+/**
+ * Generates a deterministic auth email when a customer signs up with phone-only,
+ * keeping full compatibility with Supabase Auth email+password sessions.
+ */
+export function buildSyntheticPhoneAuthEmail(phone: string): string {
+  const normalized = normalizeWhatsAppPhone(phone);
+  return normalized ? `u${normalized}@phone.picasso-sy.com` : '';
+}
+
+export function isSyntheticAuthEmail(email?: string | null): boolean {
+  if (!email) return false;
+  return email.endsWith('@phone.picasso-sy.com') || email.endsWith('@phone.picasso-sy.local');
+}
+
+

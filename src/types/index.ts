@@ -7,6 +7,8 @@ export interface Category {
   group: CategoryGroup;
   groupLabel: string;
   description: string;
+  sortOrder?: number;
+  isActive?: boolean;
   productCount?: number;
 }
 
@@ -14,12 +16,22 @@ export interface ProductColor {
   id: string;
   name: string;
   hex: string;
+  imageUrl?: string;
+}
+
+export interface ProductImage {
+  id: string;
+  url: string;
+  colorId?: string | null;
+  isPrimary?: boolean;
 }
 
 export interface ProductVariant {
   id: string;
   productId: string;
   colorId: string;
+  colorName?: string;
+  colorHex?: string;
   sizeId?: string | null;
   sizeLabel?: string | null;
   stockQuantity: number;
@@ -35,6 +47,7 @@ export interface Product {
   price: number; // SYP
   oldPrice?: number; // SYP
   images: string[];
+  imageRecords?: ProductImage[];
   categoryId: string;
   categorySlug: string;
   categoryName: string;
@@ -75,6 +88,16 @@ export interface ShamCashSettings {
   updatedAt?: string;
 }
 
+export interface StoreSettings {
+  storeName: string;
+  officialPickupAddress: string;
+  reservationDurationHours: number;
+  contactPhone: string;
+  contactEmail: string;
+  whatsappNumber: string;
+  updatedAt?: string;
+}
+
 export type TransferProofStatus = 'pending_review' | 'approved' | 'rejected';
 
 export interface TransferProof {
@@ -102,9 +125,12 @@ export interface OrderItemSummary {
   image: string;
 }
 
+export type OrderChannel = 'online' | 'in_store';
+
 export interface Order {
   id: string;
   orderNumber: string;
+  channel?: OrderChannel;
   customerName: string;
   customerPhone: string;
   city: string;
@@ -118,7 +144,55 @@ export interface Order {
 
 export type ReservationStatus = 'active' | 'confirmed' | 'completed' | 'expired' | 'cancelled';
 
-export interface AdminNotification {
+export interface StockAlert {
+  id: string;
+  productId: string;
+  productName?: string;
+  colorId?: string | null;
+  colorName?: string;
+  sizeLabel?: string;
+  contactPhone: string;
+  status: 'waiting' | 'notified' | 'cancelled';
+  createdAt: string;
+}
+
+export type InventoryMovementType =
+  | 'online_order_confirmed'
+  | 'in_store_sale'
+  | 'restock'
+  | 'adjustment'
+  | 'reservation_hold'
+  | 'reservation_release'
+  | 'initial_stock';
+
+export interface InventoryMovement {
+  id: string;
+  productId?: string | null;
+  variantId?: string | null;
+  movementType: InventoryMovementType;
+  quantityDelta: number;
+  unitPriceSyp: number;
+  productNameSnapshot: string;
+  variantLabelSnapshot: string;
+  note: string;
+  createdAt: string;
+}
+
+export interface ProductMatrixInput {
+  sku: string;
+  categoryId: string;
+  name: string;
+  description: string;
+  price: number;
+  oldPrice?: number;
+  material?: string;
+  images: string[];
+  colors: Array<{ name: string; hex: string }>;
+  sizes?: string[];
+  matrix: Array<{ colorIndex: number; sizeLabel?: string; stockQuantity: number }>;
+}
+
+export interface AppNotification {
   id: string;
   type: string;
   title: string;
@@ -126,6 +200,19 @@ export interface AdminNotification {
   referenceType?: string;
   referenceId?: string;
   isRead: boolean;
+  createdAt: string;
+}
+
+export type AdminNotification = AppNotification;
+
+export interface AdminAuditLog {
+  id: string;
+  actorRole?: AdminRole;
+  action: string;
+  entityType: string;
+  entityId: string;
+  oldData?: Record<string, unknown> | null;
+  newData?: Record<string, unknown> | null;
   createdAt: string;
 }
 
@@ -153,6 +240,7 @@ export interface UserProfile {
   fullName: string;
   email: string;
   phone: string;
+  preferredSize?: string;
   city?: string;
   address?: string;
 }
@@ -161,6 +249,7 @@ export type AdminRole = 'manager' | 'supervisor';
 
 export interface AdminStaffMember {
   id: string;
+  userId?: string | null;
   fullName: string;
   email: string;
   phone: string;
@@ -179,3 +268,5 @@ export interface CustomerSummary {
   totalSpent: number;
   joinedAt: string;
 }
+
+

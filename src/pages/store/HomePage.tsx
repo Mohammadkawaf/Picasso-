@@ -1,12 +1,14 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Ruler } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { Product } from '../../types';
+import { isProductSizeAvailable } from '../../config/storeConfig';
 import { ProductCard } from '../../components/common/ProductCard';
 import { SafeImage } from '../../components/common/SafeImage';
 
 const HERO_IMAGE = '/src/assets/images/hero_picasso_luxury_1795970663251.jpg';
+const QUICK_SHOE_SIZES = ['36', '37', '38', '39', '40', '41'];
 
 interface ProductSectionProps {
   title: string;
@@ -51,8 +53,16 @@ const ProductSection: React.FC<ProductSectionProps> = ({
 };
 
 export const HomePage: React.FC = () => {
-  const { products, categories } = useStore();
+  const { products, categories, user } = useStore();
   const [activeCatGroup, setActiveCatGroup] = useState<'all' | 'shoes' | 'bags'>('all');
+  const [selectedQuickSize, setSelectedQuickSize] = useState<string>(user?.preferredSize || '');
+
+  const sizeFilteredProducts = useMemo(() => {
+    if (!selectedQuickSize) return [];
+    return products.filter(
+      (p) => p.group === 'shoes' && p.sizes?.includes(selectedQuickSize) && isProductSizeAvailable(p, selectedQuickSize)
+    );
+  }, [products, selectedQuickSize]);
 
   const newestProducts = products.filter((p) => p.isNew);
   const bestSellers = products.filter((p) => p.isBestSeller);
@@ -116,7 +126,83 @@ export const HomePage: React.FC = () => {
         </div>
       </section>
 
-      {/* 2. Categories Navigation Strip */}
+      {/* 2. Quick Size Bar (Filter shoes available in customer's size immediately) */}
+      <section className="py-6 border-b border-white/[0.06] bg-[#0D0D10]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Ruler className="w-4 h-4 text-[#D4AF37] shrink-0" />
+              <div>
+                <h2 className="text-sm font-bold text-[#FAF8F5]">تسوقي بمقاسكِ مباشرة</h2>
+                <p className="text-[11px] text-[#B5B0A6]">
+                  اختاري المقاس لعرض الأحذية المتوفرة فوراً في المستودع
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedQuickSize('')}
+                className={`min-h-[38px] px-3.5 rounded-lg border text-xs font-semibold transition-colors ${
+                  selectedQuickSize === ''
+                    ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0A0C]'
+                    : 'bg-[#121216] border-white/10 text-[#B5B0A6] hover:text-[#FAF8F5]'
+                }`}
+              >
+                عرض الكل
+              </button>
+              {QUICK_SHOE_SIZES.map((sz) => {
+                const active = selectedQuickSize === sz;
+                return (
+                  <button
+                    key={sz}
+                    type="button"
+                    onClick={() => setSelectedQuickSize(active ? '' : sz)}
+                    className={`min-h-[38px] min-w-[42px] px-3 rounded-lg border text-xs font-bold tabular-nums transition-colors ${
+                      active
+                        ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0A0C]'
+                        : 'bg-[#121216] border-white/10 text-[#FAF8F5] hover:border-[#D4AF37]/45'
+                    }`}
+                  >
+                    {sz}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {selectedQuickSize && (
+            <div className="pt-2 space-y-4">
+              <div className="flex items-center justify-between">
+                <p className="text-xs text-[#D4AF37] font-semibold">
+                  أحذية متوفرة بمقاس {selectedQuickSize} ({sizeFilteredProducts.length})
+                </p>
+                <Link
+                  to={`/products?group=shoes&size=${encodeURIComponent(selectedQuickSize)}`}
+                  className="text-xs text-[#B5B0A6] hover:text-[#D4AF37] inline-flex items-center gap-1"
+                >
+                  <span>عرض كل نتائج المقاس</span>
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                </Link>
+              </div>
+              {sizeFilteredProducts.length === 0 ? (
+                <p className="text-xs text-[#B5B0A6] py-4">
+                  لا توجد أحذية متوفرة بمقاس {selectedQuickSize} حالياً — جربي مقاساً آخر أو تصفحي الحقائب.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6">
+                  {sizeFilteredProducts.slice(0, 4).map((product) => (
+                    <ProductCard key={product.id} product={product} />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* 3. Categories Navigation Strip */}
       <section className="py-8 sm:py-10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
@@ -137,7 +223,7 @@ export const HomePage: React.FC = () => {
                     : 'text-[#B5B0A6] hover:text-[#FAF8F5]'
                 }`}
               >
-                الكل (10)
+                الكل ({categories.length})
               </button>
               <button
                 type="button"
@@ -184,7 +270,7 @@ export const HomePage: React.FC = () => {
         </div>
       </section>
 
-      {/* 3. أحدث المنتجات */}
+      {/* 4. أحدث المنتجات */}
       <ProductSection
         title="أحدث المنتجات"
         subtitle="وصل حديثاً"
@@ -192,7 +278,7 @@ export const HomePage: React.FC = () => {
         viewAllTo="/products?sort=newest"
       />
 
-      {/* 4. الأكثر مبيعاً */}
+      {/* 5. الأكثر مبيعاً */}
       <ProductSection
         title="الأكثر مبيعاً"
         subtitle="اختيارات عميلاتنا"
@@ -200,7 +286,7 @@ export const HomePage: React.FC = () => {
         viewAllTo="/products?sort=bestseller"
       />
 
-      {/* 5. الحقائب النسائية */}
+      {/* 6. الحقائب النسائية */}
       <ProductSection
         title="الحقائب النسائية"
         subtitle="تصاميم جلدية فاخرة"
@@ -208,7 +294,7 @@ export const HomePage: React.FC = () => {
         viewAllTo="/products?group=bags"
       />
 
-      {/* 6. الأحذية النسائية */}
+      {/* 7. الأحذية النسائية */}
       <ProductSection
         title="الأحذية النسائية"
         subtitle="إطلالة واثقة ومريحة"
@@ -216,7 +302,7 @@ export const HomePage: React.FC = () => {
         viewAllTo="/products?group=shoes"
       />
 
-      {/* 7. العروض والخصومات */}
+      {/* 8. العروض والخصومات */}
       <ProductSection
         title="العروض والخصومات"
         subtitle="تخفيضات مختارة"

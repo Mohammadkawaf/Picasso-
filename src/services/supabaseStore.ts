@@ -1,23 +1,38 @@
 import { supabase } from '../lib/supabase';
 import {
+  AdminAuditLog,
   AdminNotification,
   AdminRole,
   AdminStaffMember,
+  AppNotification,
   CartItem,
   Category,
   CustomerSummary,
+  InventoryMovement,
+  InventoryMovementType,
   Order,
+  OrderChannel,
   OrderStatus,
   Product,
   ProductColor,
+  ProductImage,
+  ProductMatrixInput,
   ProductVariant,
   Reservation,
   ReservationStatus,
   ShamCashSettings,
+  StockAlert,
+  StoreSettings,
   TransferProof,
   UserProfile,
 } from '../types';
-import { EMPTY_SHAMCASH_SETTINGS, STORE_OFFICIAL_ADDRESS } from '../config/storeConfig';
+import {
+  DEFAULT_STORE_SETTINGS,
+  EMPTY_SHAMCASH_SETTINGS,
+  STORE_OFFICIAL_ADDRESS,
+  buildSyntheticPhoneAuthEmail,
+  isEmailIdentifier,
+} from '../config/storeConfig';
 
 // ---------------------------------------------------------------------
 // Status Mappers (DB Enum <-> Existing UI Status Types)
@@ -169,14 +184,18 @@ export function resolveVariantForSelection(
 // Catalog Queries
 // ---------------------------------------------------------------------
 
-export async function fetchCategoriesFromDb(): Promise<Category[]> {
+export async function fetchCategoriesFromDb(includeInactive = false): Promise<Category[]> {
   if (!supabase) return [];
-  const { data, error } = await supabase
+  let query = supabase
     .from('categories')
-    .select('id, slug, name, group_type, group_label, description')
-    .eq('is_active', true)
+    .select('id, slug, name, group_type, group_label, description, sort_order, is_active')
     .order('sort_order', { ascending: true });
 
+  if (!includeInactive) {
+    query = query.eq('is_active', true);
+  }
+
+  const { data, error } = await query;
   if (error || !data) return [];
   return data.map((row) => ({
     id: row.id,
@@ -184,8 +203,51 @@ export async function fetchCategoriesFromDb(): Promise<Category[]> {
     name: row.name,
     group: row.group_type,
     groupLabel: row.group_label,
-    description: row.description,
+    description: row.description || '',
+    sortOrder: Number(row.sort_order ?? 0),
+    isActive: row.is_active !== false,
   }));
+}
+
+export async function saveCategoryInDb(payload: {
+  id?: string;
+  slug?: string;
+  name: string;
+  group: 'shoes' | 'bags';
+  description: string;
+  sortOrder: number;
+  isActive: boolean;
+}): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const groupLabel = payload.group === 'shoes' ? 'أحذية نسائية' : 'حقائب نسائية';
+  if (payload.id) {
+    const { error } = await supabase
+      .from('categories')
+      .update({
+        name: payload.name.trim(),
+        group_type: payload.group,
+        group_label: groupLabel,
+        description: payload.description.trim(),
+        sort_order: payload.sortOrder,
+        is_active: payload.isActive,
+      })
+      .eq('id', payload.id);
+    if (error) throw new Error(error.message);
+  } else {
+    const slug =
+      payload.slug?.trim() ||
+      `${payload.group}-${Date.now().toString(36)}`;
+    const { error } = await supabase.from('categories').insert({
+      slug,
+      name: payload.name.trim(),
+      group_type: payload.group,
+      group_label: groupLabel,
+      description: payload.description.trim(),
+      sort_order: payload.sortOrder,
+      is_active: payload.isActive,
+    });
+    if (error) throw new Error(error.message);
+  }
 }
 
 export async function fetchProductsFromDb(): Promise<Product[]> {
@@ -204,7 +266,7 @@ export async function fetchProductsFromDb(): Promise<Product[]> {
       is_best_seller,
       category_id,
       categories ( id, slug, name, group_type ),
-      product_images ( public_url, sort_order, is_primary ),
+      product_images ( id, public_url, color_id, sort_order, is_primary ),
       product_colors ( id, name, hex, sort_order ),
       product_sizes ( id, size_label, sort_order ),
       product_variants ( id, product_id, color_id, size_id, stock_quantity, reserved_quantity, is_active )
@@ -216,16 +278,38 @@ export async function fetchProductsFromDb(): Promise<Product[]> {
 
   return data.map((row: Record<string, unknown>) => {
     const cat = row.categories as { id: string; slug: string; name: string; group_type: 'shoes' | 'bags' } | null;
-    const rawImages = (row.product_images as Array<{ public_url: string; sort_order: number; is_primary: boolean }>) || [];
-    const sortedImages = [...rawImages]
+    const rawImages = (row.product_images as Array<{
+      id: string;
+      public_url: string;
+      color_id?: string | null;
+      sort_order: number;
+      is_primary: boolean;
+    }>) || [];
+    const sortedImageRows = [...rawImages]
       .sort((a, b) => Number(b.is_primary) - Number(a.is_primary) || a.sort_order - b.sort_order)
-      .map((i) => i.public_url)
-      .filter(Boolean);
+      .filter((i) => Boolean(i.public_url));
+
+    const imageRecords: ProductImage[] = sortedImageRows.map((i) => ({
+      id: i.id,
+      url: i.public_url,
+      colorId: i.color_id || null,
+      isPrimary: Boolean(i.is_primary),
+    }));
+    const sortedImages = imageRecords.map((i) => i.url);
 
     const rawColors = (row.product_colors as Array<{ id: string; name: string; hex: string; sort_order: number }>) || [];
     const colors: ProductColor[] = [...rawColors]
       .sort((a, b) => a.sort_order - b.sort_order)
-      .map((c) => ({ id: c.id, name: c.name, hex: c.hex }));
+      .map((c) => {
+        const linkedImg = imageRecords.find((img) => img.colorId === c.id);
+        return {
+          id: c.id,
+          name: c.name,
+          hex: c.hex,
+          imageUrl: linkedImg?.url,
+        };
+      });
+    const colorById = new Map(colors.map((c) => [c.id, c]));
 
     const rawSizes = (row.product_sizes as Array<{ id: string; size_label: string; sort_order: number }>) || [];
     const sortedSizes = [...rawSizes].sort((a, b) => a.sort_order - b.sort_order);
@@ -243,16 +327,21 @@ export async function fetchProductsFromDb(): Promise<Product[]> {
 
     const variants: ProductVariant[] = rawVariants
       .filter((v) => v.is_active)
-      .map((v) => ({
-        id: v.id,
-        productId: v.product_id,
-        colorId: v.color_id,
-        sizeId: v.size_id,
-        sizeLabel: v.size_id ? sizeLabelById.get(v.size_id) || null : null,
-        stockQuantity: v.stock_quantity,
-        reservedQuantity: v.reserved_quantity,
-        availableQuantity: Math.max(0, v.stock_quantity - v.reserved_quantity),
-      }));
+      .map((v) => {
+        const col = colorById.get(v.color_id);
+        return {
+          id: v.id,
+          productId: v.product_id,
+          colorId: v.color_id,
+          colorName: col?.name,
+          colorHex: col?.hex,
+          sizeId: v.size_id,
+          sizeLabel: v.size_id ? sizeLabelById.get(v.size_id) || null : null,
+          stockQuantity: v.stock_quantity,
+          reservedQuantity: v.reserved_quantity,
+          availableQuantity: Math.max(0, v.stock_quantity - v.reserved_quantity),
+        };
+      });
 
     const sizeStock: Record<string, number> = {};
     if (sortedSizes.length > 0) {
@@ -273,6 +362,7 @@ export async function fetchProductsFromDb(): Promise<Product[]> {
       price: Number(row.price),
       oldPrice: row.old_price ? Number(row.old_price) : undefined,
       images: sortedImages.length > 0 ? sortedImages : ['/src/assets/images/shoes_heels_gold_1795970662737.jpg'],
+      imageRecords,
       categoryId: String(row.category_id),
       categorySlug: cat?.slug || '',
       categoryName: cat?.name || '',
@@ -297,7 +387,7 @@ export async function fetchProfileFromDb(userId: string): Promise<UserProfile | 
   if (!supabase) return null;
   const { data, error } = await supabase
     .from('profiles')
-    .select('id, full_name, email, phone, city, address')
+    .select('id, full_name, email, phone, preferred_size, city, address')
     .eq('id', userId)
     .maybeSingle();
 
@@ -307,6 +397,7 @@ export async function fetchProfileFromDb(userId: string): Promise<UserProfile | 
     fullName: data.full_name,
     email: data.email,
     phone: data.phone || '',
+    preferredSize: data.preferred_size || '',
     city: data.city || 'حلب',
     address: data.address || '',
   };
@@ -323,12 +414,34 @@ export async function updateProfileInDb(
     ...(fallbackEmail ? { email: fallbackEmail } : {}),
     ...(updates.fullName !== undefined ? { full_name: updates.fullName } : {}),
     ...(updates.phone !== undefined ? { phone: updates.phone } : {}),
+    ...(updates.preferredSize !== undefined ? { preferred_size: updates.preferredSize } : {}),
     ...(updates.city !== undefined ? { city: updates.city } : {}),
     ...(updates.address !== undefined ? { address: updates.address } : {}),
   };
   const { error } = await supabase.from('profiles').upsert(payload, { onConflict: 'id' });
 
   if (error) throw new Error(error.message);
+}
+
+export async function resolveLoginEmailInDb(identifier: string): Promise<string> {
+  const trimmed = identifier.trim();
+  if (isEmailIdentifier(trimmed)) {
+    return trimmed.toLowerCase();
+  }
+  if (!supabase) {
+    return buildSyntheticPhoneAuthEmail(trimmed);
+  }
+  try {
+    const { data, error } = await supabase.rpc('resolve_login_email', {
+      p_identifier: trimmed,
+    });
+    if (!error && typeof data === 'string' && data.trim()) {
+      return data.trim().toLowerCase();
+    }
+  } catch {
+    // Fallback to deterministic phone auth email format
+  }
+  return buildSyntheticPhoneAuthEmail(trimmed);
 }
 
 export async function fetchCurrentStaffRoleFromDb(userId: string): Promise<AdminRole | null> {
@@ -435,6 +548,66 @@ export async function updateShamCashSettingsInDb(
   };
 }
 
+export async function fetchStoreSettingsFromDb(): Promise<StoreSettings> {
+  if (!supabase) return DEFAULT_STORE_SETTINGS;
+  const { data, error } = await supabase
+    .from('store_settings')
+    .select(
+      'store_name, official_pickup_address, reservation_duration_hours, contact_phone, contact_email, whatsapp_number, updated_at'
+    )
+    .eq('id', 1)
+    .maybeSingle();
+
+  if (error || !data) return DEFAULT_STORE_SETTINGS;
+  return {
+    storeName: data.store_name || DEFAULT_STORE_SETTINGS.storeName,
+    officialPickupAddress:
+      data.official_pickup_address || DEFAULT_STORE_SETTINGS.officialPickupAddress,
+    reservationDurationHours: Number(
+      data.reservation_duration_hours || DEFAULT_STORE_SETTINGS.reservationDurationHours
+    ),
+    contactPhone: data.contact_phone || DEFAULT_STORE_SETTINGS.contactPhone,
+    contactEmail: data.contact_email || DEFAULT_STORE_SETTINGS.contactEmail,
+    whatsappNumber: data.whatsapp_number || '',
+    updatedAt: data.updated_at ? formatDbTimestamp(data.updated_at) : undefined,
+  };
+}
+
+export async function updateStoreSettingsInDb(
+  settings: StoreSettings,
+  userId: string
+): Promise<StoreSettings> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { data, error } = await supabase
+    .from('store_settings')
+    .update({
+      store_name: settings.storeName.trim() || DEFAULT_STORE_SETTINGS.storeName,
+      official_pickup_address:
+        settings.officialPickupAddress.trim() || DEFAULT_STORE_SETTINGS.officialPickupAddress,
+      contact_phone: settings.contactPhone.trim(),
+      contact_email: settings.contactEmail.trim(),
+      whatsapp_number: settings.whatsappNumber.trim(),
+      updated_by: userId,
+    })
+    .eq('id', 1)
+    .select(
+      'store_name, official_pickup_address, reservation_duration_hours, contact_phone, contact_email, whatsapp_number, updated_at'
+    )
+    .single();
+
+  if (error || !data) throw new Error(error?.message || 'تعذر حفظ إعدادات المتجر');
+  return {
+    storeName: data.store_name || DEFAULT_STORE_SETTINGS.storeName,
+    officialPickupAddress:
+      data.official_pickup_address || DEFAULT_STORE_SETTINGS.officialPickupAddress,
+    reservationDurationHours: Number(data.reservation_duration_hours || 24),
+    contactPhone: data.contact_phone || '',
+    contactEmail: data.contact_email || '',
+    whatsappNumber: data.whatsapp_number || '',
+    updatedAt: data.updated_at ? formatDbTimestamp(data.updated_at) : undefined,
+  };
+}
+
 // ---------------------------------------------------------------------
 // Orders, Transfer Proofs & Reservations
 // ---------------------------------------------------------------------
@@ -446,6 +619,7 @@ export async function fetchOrdersFromDb(): Promise<Order[]> {
     .select(`
       id,
       order_number,
+      channel,
       customer_name,
       customer_phone,
       city,
@@ -472,6 +646,7 @@ export async function fetchOrdersFromDb(): Promise<Order[]> {
     return {
       id: String(row.id),
       orderNumber: String(row.order_number),
+      channel: ((row.channel as OrderChannel) || 'online'),
       customerName: String(row.customer_name),
       customerPhone: String(row.customer_phone),
       city: String(row.city),
@@ -760,7 +935,7 @@ export async function createProductInDb(product: Product): Promise<void> {
     storagePath = uploaded.storagePath;
   }
 
-  const { error } = await supabase.rpc('admin_create_product_with_variants', {
+  const { data, error } = await supabase.rpc('admin_create_product_with_variants', {
     p_sku: product.sku,
     p_category_id: product.categoryId,
     p_name: product.name,
@@ -775,6 +950,20 @@ export async function createProductInDb(product: Product): Promise<void> {
   });
 
   if (error) throw new Error(error.message);
+
+  // Upload and attach any additional gallery images selected during product creation
+  const productId = (data as { id?: string } | null)?.id;
+  if (productId && product.images.length > 1) {
+    for (const extraImg of product.images.slice(1)) {
+      if (extraImg) {
+        await addProductImageInDb({
+          productId,
+          imageUrl: extraImg,
+          isPrimary: false,
+        });
+      }
+    }
+  }
 }
 
 export async function updateProductInDb(product: Product): Promise<void> {
@@ -825,6 +1014,78 @@ export async function adjustProductStockInDb(productId: string, delta: number): 
   if (error) throw new Error(error.message);
 }
 
+export async function updateVariantStockInDb(
+  variantId: string,
+  stockQuantity: number
+): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { error } = await supabase.rpc('admin_upsert_variant_stock', {
+    p_variant_id: variantId,
+    p_stock_quantity: stockQuantity,
+  });
+  if (error) throw new Error(error.message);
+}
+
+export async function addProductColorInDb(payload: {
+  productId: string;
+  colorName: string;
+  colorHex: string;
+  imageUrl?: string;
+  initialStock?: number;
+}): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  let finalImageUrl = payload.imageUrl || '';
+  let storagePath = '';
+  if (finalImageUrl.startsWith('data:')) {
+    const uploaded = await uploadDataUrlToBucket('product-images', 'catalog', finalImageUrl);
+    finalImageUrl = uploaded.publicUrl;
+    storagePath = uploaded.storagePath;
+  }
+
+  const { error } = await supabase.rpc('admin_add_product_color', {
+    p_product_id: payload.productId,
+    p_color_name: payload.colorName.trim(),
+    p_color_hex: payload.colorHex.trim(),
+    p_image_url: finalImageUrl || null,
+    p_image_storage_path: storagePath,
+    p_initial_stock: payload.initialStock ?? 0,
+  });
+  if (error) throw new Error(error.message);
+}
+
+export async function addProductImageInDb(payload: {
+  productId: string;
+  imageUrl: string;
+  colorId?: string | null;
+  isPrimary?: boolean;
+}): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  let finalUrl = payload.imageUrl;
+  let storagePath = '';
+  if (finalUrl.startsWith('data:')) {
+    const uploaded = await uploadDataUrlToBucket('product-images', 'catalog', finalUrl);
+    finalUrl = uploaded.publicUrl;
+    storagePath = uploaded.storagePath;
+  }
+
+  const { error } = await supabase.rpc('admin_add_product_image', {
+    p_product_id: payload.productId,
+    p_image_url: finalUrl,
+    p_storage_path: storagePath,
+    p_color_id: payload.colorId || null,
+    p_is_primary: Boolean(payload.isPrimary),
+  });
+  if (error) throw new Error(error.message);
+}
+
+export async function deleteProductImageInDb(imageId: string): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { error } = await supabase.rpc('admin_delete_product_image', {
+    p_image_id: imageId,
+  });
+  if (error) throw new Error(error.message);
+}
+
 export async function deleteProductInDb(productId: string): Promise<void> {
   if (!supabase) throw new Error('Supabase غير مهيأ');
   const { error } = await supabase.from('products').delete().eq('id', productId);
@@ -853,9 +1114,53 @@ export async function fetchStaffNotificationsFromDb(): Promise<AdminNotification
   }));
 }
 
+export async function fetchCustomerNotificationsFromDb(userId: string): Promise<AppNotification[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('notifications')
+    .select('id, type, title, body, reference_type, reference_id, is_read, created_at')
+    .eq('recipient_user_id', userId)
+    .is('target_staff_role', null)
+    .order('created_at', { ascending: false })
+    .limit(30);
+
+  if (error || !data) return [];
+  return data.map((row) => ({
+    id: String(row.id),
+    type: String(row.type),
+    title: String(row.title),
+    body: String(row.body),
+    referenceType: row.reference_type ? String(row.reference_type) : undefined,
+    referenceId: row.reference_id ? String(row.reference_id) : undefined,
+    isRead: Boolean(row.is_read),
+    createdAt: formatDbTimestamp(String(row.created_at)),
+  }));
+}
+
 export async function markStaffNotificationReadInDb(id: string): Promise<void> {
   if (!supabase) return;
   await supabase.from('notifications').update({ is_read: true }).eq('id', id);
+}
+
+export async function fetchAuditLogsFromDb(): Promise<AdminAuditLog[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('admin_audit_logs')
+    .select('id, actor_role, action, entity_type, entity_id, old_data, new_data, created_at')
+    .order('created_at', { ascending: false })
+    .limit(100);
+
+  if (error || !data) return [];
+  return data.map((row) => ({
+    id: String(row.id),
+    actorRole: (row.actor_role as AdminRole | undefined) || undefined,
+    action: String(row.action),
+    entityType: String(row.entity_type),
+    entityId: String(row.entity_id),
+    oldData: (row.old_data as Record<string, unknown> | null) || null,
+    newData: (row.new_data as Record<string, unknown> | null) || null,
+    createdAt: formatDbTimestamp(String(row.created_at)),
+  }));
 }
 
 export async function fetchCustomersForAdmin(): Promise<CustomerSummary[]> {
@@ -900,19 +1205,59 @@ export async function fetchStaffForAdmin(): Promise<AdminStaffMember[]> {
   if (!supabase) return [];
   const { data, error } = await supabase
     .from('staff_members')
-    .select('id, full_name, email, phone, role, is_active, last_active_at, created_at')
+    .select('id, user_id, full_name, email, phone, role, is_active, last_active_at, created_at')
     .order('created_at', { ascending: false });
 
   if (error || !data) return [];
   return data.map((s) => ({
     id: s.id,
+    userId: s.user_id || null,
     fullName: s.full_name,
     email: s.email,
     phone: s.phone || '—',
     role: s.role as AdminRole,
     active: Boolean(s.is_active),
-    lastActive: s.last_active_at ? formatDbTimestamp(s.last_active_at) : 'مسجل',
+    lastActive: s.last_active_at
+      ? formatDbTimestamp(s.last_active_at)
+      : s.user_id
+        ? 'مرتبط ومفعل'
+        : 'بانتظار تسجيل الحساب',
   }));
+}
+
+export async function assignStaffByEmailInDb(payload: {
+  email: string;
+  role: AdminRole;
+  fullName?: string;
+  phone?: string;
+}): Promise<AdminStaffMember> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { data, error } = await supabase.rpc('admin_assign_staff_by_email', {
+    p_email: payload.email.trim().toLowerCase(),
+    p_role: payload.role,
+    p_full_name: payload.fullName?.trim() || null,
+    p_phone: payload.phone?.trim() || null,
+  });
+  if (error || !data) throw new Error(error?.message || 'تعذر تعيين المشرف');
+  return {
+    id: data.id,
+    userId: data.user_id || null,
+    fullName: data.full_name,
+    email: data.email,
+    phone: data.phone || '—',
+    role: data.role as AdminRole,
+    active: Boolean(data.is_active),
+    lastActive: data.user_id ? 'مرتبط ومفعل' : 'بانتظار تسجيل الحساب',
+  };
+}
+
+export async function updateStaffRoleInDb(staffId: string, role: AdminRole): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { error } = await supabase.rpc('admin_update_staff_role', {
+    p_staff_id: staffId,
+    p_role: role,
+  });
+  if (error) throw new Error(error.message);
 }
 
 export async function addStaffInDb(payload: {
@@ -922,16 +1267,12 @@ export async function addStaffInDb(payload: {
   role: AdminRole;
   createdBy: string;
 }): Promise<void> {
-  if (!supabase) throw new Error('Supabase غير مهيأ');
-  const { error } = await supabase.from('staff_members').insert({
-    full_name: payload.fullName.trim(),
-    email: payload.email.trim().toLowerCase(),
-    phone: payload.phone.trim(),
+  await assignStaffByEmailInDb({
+    email: payload.email,
     role: payload.role,
-    is_active: true,
-    created_by: payload.createdBy,
+    fullName: payload.fullName,
+    phone: payload.phone,
   });
-  if (error) throw new Error(error.message);
 }
 
 export async function toggleStaffActiveInDb(id: string, nextActive: boolean): Promise<void> {
@@ -942,3 +1283,186 @@ export async function toggleStaffActiveInDb(id: string, nextActive: boolean): Pr
     .eq('id', id);
   if (error) throw new Error(error.message);
 }
+
+// ---------------------------------------------------------------------
+// 30s Matrix Product Builder, Stock Alerts, In-Store POS & Ledger
+// ---------------------------------------------------------------------
+
+export async function createProductMatrixInDb(input: ProductMatrixInput): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+
+  const uploadedImages: Array<{ public_url: string; storage_path: string; is_primary: boolean }> = [];
+  for (let i = 0; i < input.images.length; i += 1) {
+    const raw = input.images[i];
+    if (!raw) continue;
+    if (raw.startsWith('data:')) {
+      const uploaded = await uploadDataUrlToBucket('product-images', 'catalog', raw);
+      uploadedImages.push({
+        public_url: uploaded.publicUrl,
+        storage_path: uploaded.storagePath,
+        is_primary: i === 0,
+      });
+    } else {
+      uploadedImages.push({
+        public_url: raw,
+        storage_path: '',
+        is_primary: i === 0,
+      });
+    }
+  }
+
+  const { error } = await supabase.rpc('admin_create_product_matrix', {
+    p_sku: input.sku,
+    p_category_id: input.categoryId,
+    p_name: input.name,
+    p_description: input.description,
+    p_price: input.price,
+    p_old_price: input.oldPrice ?? null,
+    p_material: input.material ?? '',
+    p_images: uploadedImages,
+    p_colors: input.colors,
+    p_sizes: input.sizes && input.sizes.length > 0 ? input.sizes : null,
+    p_matrix: input.matrix.map((m) => ({
+      color_index: m.colorIndex,
+      size_label: m.sizeLabel || null,
+      stock_quantity: m.stockQuantity,
+    })),
+  });
+
+  if (error) throw new Error(error.message);
+}
+
+export async function submitStockAlertInDb(payload: {
+  productId: string;
+  colorId?: string | null;
+  sizeLabel?: string;
+  contactPhone: string;
+}): Promise<StockAlert> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  await ensureSupabaseSession();
+
+  const { data, error } = await supabase.rpc('submit_stock_alert', {
+    p_product_id: payload.productId,
+    p_color_id: payload.colorId || null,
+    p_size_label: payload.sizeLabel || '',
+    p_contact_phone: payload.contactPhone.trim(),
+  });
+
+  if (error || !data) throw new Error(error?.message || 'تعذر تسجيل طلب التنبيه');
+  return {
+    id: String(data.id),
+    productId: String(data.product_id),
+    colorId: data.color_id ? String(data.color_id) : null,
+    sizeLabel: data.size_label ? String(data.size_label) : undefined,
+    contactPhone: String(data.contact_phone),
+    status: data.status as StockAlert['status'],
+    createdAt: formatDbTimestamp(String(data.created_at)),
+  };
+}
+
+export async function fetchStockAlertsForAdmin(): Promise<StockAlert[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('stock_alerts')
+    .select(`
+      id,
+      product_id,
+      color_id,
+      size_label,
+      contact_phone,
+      status,
+      created_at,
+      products ( name ),
+      product_colors ( name )
+    `)
+    .order('created_at', { ascending: false })
+    .limit(100);
+
+  if (error || !data) return [];
+  return data.map((row: Record<string, unknown>) => {
+    const prod = row.products as { name?: string } | null;
+    const col = row.product_colors as { name?: string } | null;
+    return {
+      id: String(row.id),
+      productId: String(row.product_id),
+      productName: prod?.name || 'منتج',
+      colorId: row.color_id ? String(row.color_id) : null,
+      colorName: col?.name || undefined,
+      sizeLabel: row.size_label ? String(row.size_label) : undefined,
+      contactPhone: String(row.contact_phone),
+      status: row.status as StockAlert['status'],
+      createdAt: formatDbTimestamp(String(row.created_at)),
+    };
+  });
+}
+
+export async function updateStockAlertStatusInDb(
+  alertId: string,
+  status: StockAlert['status']
+): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { error } = await supabase.rpc('update_stock_alert_status', {
+    p_alert_id: alertId,
+    p_status: status,
+  });
+  if (error) throw new Error(error.message);
+}
+
+export async function recordInStoreSaleInDb(payload: {
+  variantId: string;
+  quantity: number;
+  customerName?: string;
+  customerPhone?: string;
+  notes?: string;
+}): Promise<Order> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { data, error } = await supabase.rpc('record_in_store_sale', {
+    p_variant_id: payload.variantId,
+    p_quantity: payload.quantity,
+    p_customer_name: payload.customerName?.trim() || 'زبونة المحل',
+    p_customer_phone: payload.customerPhone?.trim() || '—',
+    p_notes: payload.notes?.trim() || '',
+  });
+  if (error || !data) throw new Error(error?.message || 'تعذر تثبيت البيع المباشر');
+
+  return {
+    id: String(data.id),
+    orderNumber: String(data.order_number),
+    channel: 'in_store',
+    customerName: String(data.customer_name),
+    customerPhone: String(data.customer_phone),
+    city: String(data.city),
+    address: String(data.address),
+    notes: data.notes ? String(data.notes) : undefined,
+    totalAmount: Number(data.total_amount),
+    status: 'delivered',
+    createdAt: formatDbTimestamp(String(data.created_at)),
+    items: [],
+  };
+}
+
+export async function fetchInventoryMovementsFromDb(): Promise<InventoryMovement[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('inventory_movements')
+    .select(
+      'id, product_id, variant_id, movement_type, quantity_delta, unit_price_syp, product_name_snapshot, variant_label_snapshot, note, created_at'
+    )
+    .order('created_at', { ascending: false })
+    .limit(120);
+
+  if (error || !data) return [];
+  return data.map((row) => ({
+    id: String(row.id),
+    productId: row.product_id ? String(row.product_id) : null,
+    variantId: row.variant_id ? String(row.variant_id) : null,
+    movementType: row.movement_type as InventoryMovementType,
+    quantityDelta: Number(row.quantity_delta),
+    unitPriceSyp: Number(row.unit_price_syp || 0),
+    productNameSnapshot: String(row.product_name_snapshot || ''),
+    variantLabelSnapshot: String(row.variant_label_snapshot || ''),
+    note: String(row.note || ''),
+    createdAt: formatDbTimestamp(String(row.created_at)),
+  }));
+}
+

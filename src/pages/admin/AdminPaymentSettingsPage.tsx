@@ -1,19 +1,49 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { AlertTriangle, ImagePlus, Lock, Save, Trash2, CheckCircle2, MapPin, Clock } from 'lucide-react';
+import {
+  AlertTriangle,
+  ImagePlus,
+  Lock,
+  Save,
+  Trash2,
+  CheckCircle2,
+  MapPin,
+  Clock,
+  Phone,
+  Mail,
+  MessageCircle,
+  Store,
+} from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { AdminRole } from '../../types';
 import { ShamCashLogo } from '../../components/common/ShamCashLogo';
 import {
   EMPTY_SHAMCASH_SETTINGS,
   RESERVATION_DURATION_HOURS,
-  STORE_OFFICIAL_ADDRESS,
 } from '../../config/storeConfig';
+import { compressImageFile } from '../../utils/imageCompression';
 
 export const AdminPaymentSettingsPage: React.FC = () => {
   const { role } = useOutletContext<{ role: AdminRole }>();
-  const { shamCashSettings, isShamCashReady, updateShamCashSettings, showToast } = useStore();
+  const {
+    storeSettings,
+    updateStoreSettings,
+    shamCashSettings,
+    isShamCashReady,
+    updateShamCashSettings,
+    showToast,
+  } = useStore();
 
+  // Store Info State
+  const [storeName, setStoreName] = useState(storeSettings.storeName);
+  const [officialPickupAddress, setOfficialPickupAddress] = useState(
+    storeSettings.officialPickupAddress
+  );
+  const [contactPhone, setContactPhone] = useState(storeSettings.contactPhone);
+  const [contactEmail, setContactEmail] = useState(storeSettings.contactEmail);
+  const [whatsappNumber, setWhatsappNumber] = useState(storeSettings.whatsappNumber);
+
+  // ShamCash State
   const [accountHolderName, setAccountHolderName] = useState(
     shamCashSettings.accountHolderName
   );
@@ -21,23 +51,58 @@ export const AdminPaymentSettingsPage: React.FC = () => {
   const [qrCodeImage, setQrCodeImage] = useState(shamCashSettings.qrCodeImage || '');
   const [welcomeMessage, setWelcomeMessage] = useState(shamCashSettings.welcomeMessage);
 
+  // Sync local form fields when settings hydrate asynchronously from Supabase
+  useEffect(() => {
+    setStoreName(storeSettings.storeName);
+    setOfficialPickupAddress(storeSettings.officialPickupAddress);
+    setContactPhone(storeSettings.contactPhone);
+    setContactEmail(storeSettings.contactEmail);
+    setWhatsappNumber(storeSettings.whatsappNumber);
+  }, [storeSettings]);
+
+  useEffect(() => {
+    setAccountHolderName(shamCashSettings.accountHolderName);
+    setAccountNumber(shamCashSettings.accountNumber);
+    setQrCodeImage(shamCashSettings.qrCodeImage || '');
+    setWelcomeMessage(shamCashSettings.welcomeMessage);
+  }, [shamCashSettings]);
+
   const isManager = role === 'manager';
 
-  const handleQrUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleSaveStoreSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isManager) {
+      showToast('تعديل إعدادات المتجر متاح للمدير العام فقط', 'error');
+      return;
+    }
+    if (!storeName.trim() || !officialPickupAddress.trim()) {
+      showToast('يرجى إدخال اسم المتجر وعنوان الاستلام الرسمي', 'error');
+      return;
+    }
+    await updateStoreSettings({
+      storeName: storeName.trim(),
+      officialPickupAddress: officialPickupAddress.trim(),
+      reservationDurationHours: storeSettings.reservationDurationHours || RESERVATION_DURATION_HOURS,
+      contactPhone: contactPhone.trim(),
+      contactEmail: contactEmail.trim(),
+      whatsappNumber: whatsappNumber.trim(),
+    });
+  };
+
+  const handleQrUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (!file.type.startsWith('image/')) {
       showToast('يرجى اختيار ملف صورة صالح لرمز QR', 'error');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setQrCodeImage(reader.result);
-        showToast('تم تحميل صورة QR Code بنجاح', 'success');
-      }
-    };
-    reader.readAsDataURL(file);
+    try {
+      const compressed = await compressImageFile(file, { maxDimension: 800, quality: 0.85 });
+      setQrCodeImage(compressed.dataUrl);
+      showToast('تم ضغط وتحميل صورة QR Code بنجاح', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر قراءة صورة QR Code', 'error');
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -75,36 +140,130 @@ export const AdminPaymentSettingsPage: React.FC = () => {
             إعدادات المتجر وحساب شام كاش
           </h1>
           <p className="text-xs sm:text-sm text-[#B5B0A6] mt-1">
-            عرض بيانات المتجر الرسمية وتحديد بيانات حساب شام كاش المعتمد لاستلام الحوالات.
+            تعديل بيانات المتجر الرسمية وعنوان الاستلام والتواصل وإعداد حساب شام كاش المعتمد.
           </p>
         </div>
         <ShamCashLogo size="sm" />
       </div>
 
-      {/* Store Basic Settings Summary */}
-      <section className="bg-[#121216] border border-white/[0.08] rounded-2xl p-5 space-y-3">
-        <h2 className="text-sm font-bold text-[#D4AF37]">معلومات المتجر الأساسية</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-          <div className="p-3.5 rounded-xl bg-[#19191F] border border-white/[0.06] space-y-1">
-            <span className="text-[#7C776E] flex items-center gap-1.5">
-              <MapPin className="w-3.5 h-3.5 text-[#D4AF37]" />
-              <span>عنوان الاستلام الرسمي (PICASSO – بيكاسو)</span>
-            </span>
-            <p className="font-semibold text-[#FAF8F5]">{STORE_OFFICIAL_ADDRESS}</p>
+      {/* Store Basic Settings Form */}
+      <form
+        onSubmit={handleSaveStoreSettings}
+        className="bg-[#121216] border border-white/[0.08] rounded-2xl p-6 space-y-5"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-sm font-bold text-[#D4AF37] flex items-center gap-2">
+            <Store className="w-4 h-4" />
+            <span>معلومات المتجر والتواصل الرسمية</span>
+          </h2>
+          <span className="inline-flex items-center gap-1.5 text-xs text-[#B5B0A6]">
+            <Clock className="w-3.5 h-3.5 text-[#D4AF37]" />
+            <span>مدة الحجز المجاني: {RESERVATION_DURATION_HOURS} ساعة</span>
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <label htmlFor="store-name" className="block text-xs font-medium text-[#B5B0A6]">
+              اسم المتجر *
+            </label>
+            <input
+              id="store-name"
+              type="text"
+              disabled={!isManager}
+              value={storeName}
+              onChange={(e) => setStoreName(e.target.value)}
+              className="w-full h-11 px-3.5 rounded-xl bg-[#19191F] border border-white/10 text-sm text-[#FAF8F5] disabled:opacity-60 focus:outline-none focus:border-[#D4AF37]"
+            />
           </div>
-          <div className="p-3.5 rounded-xl bg-[#19191F] border border-white/[0.06] space-y-1">
-            <span className="text-[#7C776E] flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-[#D4AF37]" />
-              <span>مدة الحجز المجاني المعتمدة</span>
-            </span>
-            <p className="font-semibold text-[#FAF8F5]">
-              {RESERVATION_DURATION_HOURS} ساعة (مضبوطة بتوقيت قاعدة البيانات)
-            </p>
+
+          <div className="space-y-1.5">
+            <label htmlFor="store-address" className="block text-xs font-medium text-[#B5B0A6]">
+              <span className="inline-flex items-center gap-1">
+                <MapPin className="w-3.5 h-3.5 text-[#D4AF37]" />
+                <span>عنوان الاستلام الرسمي *</span>
+              </span>
+            </label>
+            <input
+              id="store-address"
+              type="text"
+              disabled={!isManager}
+              value={officialPickupAddress}
+              onChange={(e) => setOfficialPickupAddress(e.target.value)}
+              className="w-full h-11 px-3.5 rounded-xl bg-[#19191F] border border-white/10 text-sm text-[#FAF8F5] disabled:opacity-60 focus:outline-none focus:border-[#D4AF37]"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="store-phone" className="block text-xs font-medium text-[#B5B0A6]">
+              <span className="inline-flex items-center gap-1">
+                <Phone className="w-3.5 h-3.5 text-[#D4AF37]" />
+                <span>هاتف خدمة العميلات</span>
+              </span>
+            </label>
+            <input
+              id="store-phone"
+              type="text"
+              dir="ltr"
+              disabled={!isManager}
+              value={contactPhone}
+              onChange={(e) => setContactPhone(e.target.value)}
+              className="w-full h-11 px-3.5 rounded-xl bg-[#19191F] border border-white/10 text-sm text-[#FAF8F5] text-right tabular-nums disabled:opacity-60 focus:outline-none focus:border-[#D4AF37]"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="store-whatsapp" className="block text-xs font-medium text-[#B5B0A6]">
+              <span className="inline-flex items-center gap-1">
+                <MessageCircle className="w-3.5 h-3.5 text-[#D4AF37]" />
+                <span>رقم واتساب المتجر (للتواصل المباشر)</span>
+              </span>
+            </label>
+            <input
+              id="store-whatsapp"
+              type="text"
+              dir="ltr"
+              disabled={!isManager}
+              value={whatsappNumber}
+              onChange={(e) => setWhatsappNumber(e.target.value)}
+              placeholder="09xxxxxxxx"
+              className="w-full h-11 px-3.5 rounded-xl bg-[#19191F] border border-white/10 text-sm text-[#FAF8F5] text-right tabular-nums disabled:opacity-60 focus:outline-none focus:border-[#D4AF37]"
+            />
+          </div>
+
+          <div className="space-y-1.5 sm:col-span-2">
+            <label htmlFor="store-email" className="block text-xs font-medium text-[#B5B0A6]">
+              <span className="inline-flex items-center gap-1">
+                <Mail className="w-3.5 h-3.5 text-[#D4AF37]" />
+                <span>البريد الإلكتروني الرسمي</span>
+              </span>
+            </label>
+            <input
+              id="store-email"
+              type="email"
+              dir="ltr"
+              disabled={!isManager}
+              value={contactEmail}
+              onChange={(e) => setContactEmail(e.target.value)}
+              className="w-full h-11 px-3.5 rounded-xl bg-[#19191F] border border-white/10 text-sm text-[#FAF8F5] text-right disabled:opacity-60 focus:outline-none focus:border-[#D4AF37]"
+            />
           </div>
         </div>
-      </section>
 
-      {/* Warning if not configured */}
+        {isManager && (
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              className="min-h-[42px] px-5 rounded-xl bg-[#D4AF37] text-[#0A0A0C] text-xs font-bold inline-flex items-center gap-2 hover:bg-[#E5C76B] transition-colors"
+            >
+              <Save className="w-4 h-4" />
+              <span>حفظ إعدادات المتجر</span>
+            </button>
+          </div>
+        )}
+      </form>
+
+      {/* Warning if ShamCash not configured */}
       {!isShamCashReady ? (
         <div
           role="alert"
@@ -135,7 +294,7 @@ export const AdminPaymentSettingsPage: React.FC = () => {
       {!isManager && (
         <div className="p-4 rounded-2xl bg-[#121216] border border-[#D4AF37]/30 flex items-center gap-2.5 text-xs text-[#D4AF37]">
           <Lock className="w-4 h-4 shrink-0" />
-          <span>تعديل إعدادات حساب شام كاش محصور بصلاحية المدير العام (Manager).</span>
+          <span>تعديل إعدادات المتجر وحساب شام كاش محصور بصلاحية المدير العام (Manager).</span>
         </div>
       )}
 
@@ -143,6 +302,8 @@ export const AdminPaymentSettingsPage: React.FC = () => {
         onSubmit={handleSubmit}
         className="bg-[#121216] border border-white/[0.08] rounded-2xl p-6 space-y-5"
       >
+        <h2 className="text-sm font-bold text-[#D4AF37]">بيانات حساب شام كاش</h2>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-1.5">
             <label htmlFor="sc-holder" className="block text-xs font-medium text-[#B5B0A6]">

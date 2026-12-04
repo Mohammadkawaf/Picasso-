@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Heart, ArrowLeft } from 'lucide-react';
+import { Heart, ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Product } from '../../types';
 import { calculateDiscountPercent, formatSYP } from '../../utils/currency';
+import { isProductSizeAvailable } from '../../config/storeConfig';
 import { useStore } from '../../context/StoreContext';
 import { SafeImage } from './SafeImage';
 
@@ -11,9 +12,34 @@ interface ProductCardProps {
 }
 
 export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
-  const { isFavorite, toggleFavorite } = useStore();
+  const { user, isFavorite, toggleFavorite } = useStore();
   const fav = isFavorite(product.id);
   const discount = calculateDiscountPercent(product.price, product.oldPrice);
+
+  const [activeImgIdx, setActiveImgIdx] = useState(0);
+  const [selectedColorId, setSelectedColorId] = useState<string | null>(null);
+
+  const images = product.images.length > 0 ? product.images : [''];
+  const currentImg = images[activeImgIdx] || images[0];
+
+  const preferredSize = user?.preferredSize;
+  const preferredSizeAvailable =
+    preferredSize &&
+    product.sizes?.includes(preferredSize) &&
+    isProductSizeAvailable(product, preferredSize);
+
+  const handleSelectColor = (colorId: string) => {
+    setSelectedColorId(colorId);
+    const colorObj = product.colors.find((c) => c.id === colorId);
+    const targetUrl =
+      colorObj?.imageUrl || product.imageRecords?.find((r) => r.colorId === colorId)?.url;
+    if (targetUrl) {
+      const idx = images.findIndex((u) => u === targetUrl);
+      if (idx >= 0) {
+        setActiveImgIdx(idx);
+      }
+    }
+  };
 
   return (
     <article className="group flex flex-col bg-[#121216] border border-white/[0.07] rounded-xl overflow-hidden transition-transform duration-200 hover:-translate-y-0.5 hover:border-[#D4AF37]/30">
@@ -25,13 +51,13 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
           aria-label={`عرض تفاصيل ${product.name}`}
         >
           <SafeImage
-            src={product.images[0]}
+            src={currentImg}
             alt={product.name}
             className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
           />
         </Link>
 
-        {/* Favorite Toggle Button - >=44px touch target for Android WebView */}
+        {/* Favorite Toggle Button - >=44px touch target */}
         <button
           type="button"
           onClick={(e) => {
@@ -40,7 +66,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
           }}
           aria-label={fav ? `إزالة ${product.name} من المفضلة` : `إضافة ${product.name} إلى المفضلة`}
           aria-pressed={fav}
-          className="absolute top-2.5 left-2.5 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-[#0A0A0C]/75 backdrop-blur-sm border border-white/10 text-[#FAF8F5] transition-colors hover:border-[#D4AF37] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37]"
+          className="absolute top-2.5 left-2.5 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-[#0A0A0C]/75 backdrop-blur-sm border border-white/10 text-[#FAF8F5] transition-colors hover:border-[#D4AF37] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37]"
         >
           <Heart
             className={`w-4 h-4 transition-colors ${
@@ -49,7 +75,45 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
           />
         </button>
 
-        {/* Subtle single discount or availability text overlay without pill spam */}
+        {/* Quick gallery cycling on card */}
+        {images.length > 1 && (
+          <>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                setActiveImgIdx((prev) => (prev + 1) % images.length);
+              }}
+              aria-label="الصورة التالية"
+              className="absolute top-1/2 left-2 -translate-y-1/2 w-8 h-8 rounded-full bg-[#0A0A0C]/70 border border-white/10 flex items-center justify-center text-[#FAF8F5] opacity-85 md:opacity-0 md:group-hover:opacity-100 transition-opacity hover:border-[#D4AF37]"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                setActiveImgIdx((prev) => (prev - 1 + images.length) % images.length);
+              }}
+              aria-label="الصورة السابقة"
+              className="absolute top-1/2 right-2 -translate-y-1/2 w-8 h-8 rounded-full bg-[#0A0A0C]/70 border border-white/10 flex items-center justify-center text-[#FAF8F5] opacity-85 md:opacity-0 md:group-hover:opacity-100 transition-opacity hover:border-[#D4AF37]"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+            <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-1 pointer-events-none">
+              {images.slice(0, 5).map((_, idx) => (
+                <span
+                  key={idx}
+                  className={`h-1 rounded-full transition-all ${
+                    activeImgIdx === idx ? 'w-3.5 bg-[#D4AF37]' : 'w-1.5 bg-white/40'
+                  }`}
+                />
+              ))}
+            </div>
+          </>
+        )}
+
+        {/* Discount text overlay without pill spam */}
         {discount > 0 && (
           <div className="absolute bottom-0 right-0 left-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent px-3.5 py-2 flex items-center justify-between pointer-events-none">
             <span className="text-xs font-medium text-[#E5C76B] tabular-nums">
@@ -61,19 +125,30 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
 
       {/* Product Details Body */}
       <div className="flex flex-col flex-1 p-4">
-        {/* Unboxed clean metadata line */}
-        <div className="flex items-center gap-2 text-xs text-[#B5B0A6] mb-1.5 truncate">
+        {/* Unboxed clean metadata line separated by middle dot */}
+        <div className="flex items-center gap-1.5 text-xs text-[#B5B0A6] mb-1.5 truncate">
           <span className="truncate">{product.categoryName}</span>
-          {product.stock <= 5 && product.stock > 0 && (
+          {preferredSizeAvailable ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="text-emerald-300 shrink-0 tabular-nums">
+                متوفر بمقاسكِ {preferredSize}
+              </span>
+            </>
+          ) : product.stock === 0 ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="text-red-400 shrink-0">نفذت الكمية</span>
+            </>
+          ) : product.stock <= 5 ? (
             <>
               <span aria-hidden="true">·</span>
               <span className="text-[#E5C76B] shrink-0">كمية محدودة</span>
             </>
-          )}
-          {product.stock === 0 && (
+          ) : (
             <>
               <span aria-hidden="true">·</span>
-              <span className="text-red-400 shrink-0">نفذت الكمية</span>
+              <span className="text-[#9C978E] shrink-0">حجز مجاني 24س</span>
             </>
           )}
         </div>
@@ -85,16 +160,29 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
           {product.name}
         </Link>
 
-        {/* Color swatches preview (purely visual minimal dots) */}
-        <div className="flex items-center gap-1.5 mb-3" aria-label="الألوان المتاحة">
-          {product.colors.slice(0, 4).map((color) => (
-            <span
-              key={color.id}
-              title={color.name}
-              className="w-3.5 h-3.5 rounded-full border border-white/20"
-              style={{ backgroundColor: color.hex }}
-            />
-          ))}
+        {/* Interactive color swatches that switch card image live */}
+        <div className="flex items-center gap-2 mb-3" aria-label="الألوان المتاحة">
+          {product.colors.slice(0, 5).map((color) => {
+            const active = selectedColorId === color.id;
+            return (
+              <button
+                key={color.id}
+                type="button"
+                title={color.name}
+                aria-label={`معاينة لون ${color.name}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  handleSelectColor(color.id);
+                }}
+                className={`w-4 h-4 rounded-full border transition-transform ${
+                  active
+                    ? 'border-[#D4AF37] ring-2 ring-[#D4AF37]/40 scale-110'
+                    : 'border-white/25 hover:scale-110'
+                }`}
+                style={{ backgroundColor: color.hex }}
+              />
+            );
+          })}
         </div>
 
         {/* Pricing & Action Footer aligned at bottom */}
@@ -116,7 +204,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
 
           <Link
             to={`/product/${product.id}`}
-            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 py-2 rounded-lg bg-[#19191F] border border-[#D4AF37]/30 text-xs font-medium text-[#FAF8F5] hover:bg-[#D4AF37] hover:text-[#0A0A0C] hover:border-[#D4AF37] transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3.5 py-2 rounded-lg bg-[#19191F] border border-[#D4AF37]/30 text-xs font-medium text-[#FAF8F5] hover:bg-[#D4AF37] hover:text-[#0A0A0C] hover:border-[#D4AF37] transition-colors whitespace-nowrap shrink-0"
           >
             <span>عرض التفاصيل</span>
             <ArrowLeft className="w-3.5 h-3.5" />

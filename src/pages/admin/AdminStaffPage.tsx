@@ -1,16 +1,23 @@
 import React, { useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { Lock, Shield, UserPlus } from 'lucide-react';
+import { Lock, Shield, UserPlus, CheckCircle2, Clock } from 'lucide-react';
 import { AdminRole } from '../../types';
 import { useStore } from '../../context/StoreContext';
 
 export const AdminStaffPage: React.FC = () => {
   const { role } = useOutletContext<{ role: AdminRole }>();
-  const { staffMembers: staff, addStaffMember, toggleStaffActive, showToast } = useStore();
+  const {
+    staffMembers: staff,
+    assignStaffByEmail,
+    updateStaffRole,
+    toggleStaffActive,
+    showToast,
+  } = useStore();
   const [newName, setNewName] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [newPhone, setNewPhone] = useState('');
   const [newRole, setNewRole] = useState<AdminRole>('supervisor');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   if (role !== 'manager') {
     return (
@@ -24,25 +31,28 @@ export const AdminStaffPage: React.FC = () => {
     );
   }
 
-  const handleAddStaff = async (e: React.FormEvent) => {
+  const handleAssignStaff = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newName.trim() || !newEmail.trim()) {
-      showToast('يرجى إدخال الاسم والبريد الإلكتروني للمشرف', 'error');
+    if (!newEmail.trim()) {
+      showToast('يرجى إدخال البريد الإلكتروني للعضو أو العميلة المراد ترقيتها', 'error');
       return;
     }
-    await addStaffMember({
-      fullName: newName.trim(),
-      email: newEmail.trim(),
-      phone: newPhone.trim() || '—',
-      role: newRole,
-    });
-    setNewName('');
-    setNewEmail('');
-    setNewPhone('');
-  };
-
-  const toggleActive = (id: string) => {
-    void toggleStaffActive(id);
+    setIsSubmitting(true);
+    try {
+      const ok = await assignStaffByEmail({
+        email: newEmail.trim(),
+        role: newRole,
+        fullName: newName.trim() || undefined,
+        phone: newPhone.trim() || undefined,
+      });
+      if (ok) {
+        setNewName('');
+        setNewEmail('');
+        setNewPhone('');
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -50,7 +60,7 @@ export const AdminStaffPage: React.FC = () => {
       <div>
         <h1 className="text-xl sm:text-2xl font-bold text-[#FAF8F5]">إدارة المشرفين والصلاحيات</h1>
         <p className="text-xs sm:text-sm text-[#B5B0A6] mt-1">
-          التمييز الواضح بين صلاحيات المدير العام (إدارة كاملة) والمشرف (متابعة الطلبات والحجوزات).
+          ترقية مستخدم مسجّل في التطبيق أو تعيين مشرف جديد بالبريد الإلكتروني مباشرة من داخل لوحة الإدارة بدون أي خطوات خارجية.
         </p>
       </div>
 
@@ -62,7 +72,7 @@ export const AdminStaffPage: React.FC = () => {
             <span>صلاحيات المدير العام (Manager)</span>
           </div>
           <p className="text-xs text-[#B5B0A6] leading-relaxed">
-            إضافة وحذف وتعديل المنتجات والأسعار، إدارة التصنيفات، تعديل المخزون، إدارة الطلبات والحجوزات، وإضافة أو تعطيل المشرفين.
+            إدارة كاملة: إضافة وتعديل وحذف المنتجات والألوان والمقاسات والتصنيفات، إعدادات المتجر وشام كاش، سجل الرقابة، وترقية المشرفين.
           </p>
         </div>
 
@@ -72,43 +82,48 @@ export const AdminStaffPage: React.FC = () => {
             <span>صلاحيات المشرف (Supervisor)</span>
           </div>
           <p className="text-xs text-[#B5B0A6] leading-relaxed">
-            استعراض المنتجات والمخزون، تحديث حالات الطلبات والحجوزات، ومتابعة بيانات العملاء دون صلاحية حذف المنتجات أو إدارة المشرفين.
+            متابعة الطلبات، مراجعة تحويلات شام كاش، إدارة الحجوزات، والاطلاع على العملاء والمنتجات دون تعديل الأسعار أو الإعدادات الحساسة.
           </p>
         </div>
       </div>
 
-      {/* Add Staff Form */}
+      {/* Assign / Promote Staff Form */}
       <form
-        onSubmit={handleAddStaff}
+        onSubmit={handleAssignStaff}
         className="bg-[#121216] border border-white/[0.08] rounded-2xl p-5 space-y-4"
       >
-        <h2 className="text-sm font-bold text-[#D4AF37] flex items-center gap-2">
-          <UserPlus className="w-4 h-4" />
-          <span>إضافة عضو إداري جديد</span>
-        </h2>
+        <div>
+          <h2 className="text-sm font-bold text-[#D4AF37] flex items-center gap-2">
+            <UserPlus className="w-4 h-4" />
+            <span>ترقية حساب مسجل أو تعيين مشرف بالبريد الإلكتروني</span>
+          </h2>
+          <p className="text-xs text-[#7C776E] mt-1">
+            إذا كان الشخص مسجلاً حساباً في التطبيق سيُربط ويفعّل فوراً، ويمكنكِ أيضاً ترقيته بضغطة زر من قسم «إدارة العملاء».
+          </p>
+        </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <input
-            type="text"
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            placeholder="الاسم الكامل *"
-            className="h-11 px-3.5 rounded-xl bg-[#19191F] border border-white/10 text-sm text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
-          />
           <input
             type="email"
             dir="ltr"
             value={newEmail}
             onChange={(e) => setNewEmail(e.target.value)}
-            placeholder="email@picasso-store.sy *"
+            placeholder="البريد الإلكتروني للحساب *"
             className="h-11 px-3.5 rounded-xl bg-[#19191F] border border-white/10 text-sm text-[#FAF8F5] text-right focus:outline-none focus:border-[#D4AF37]"
+          />
+          <input
+            type="text"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            placeholder="الاسم الكامل (اختياري للمسجلين)"
+            className="h-11 px-3.5 rounded-xl bg-[#19191F] border border-white/10 text-sm text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
           />
           <input
             type="tel"
             dir="ltr"
             value={newPhone}
             onChange={(e) => setNewPhone(e.target.value)}
-            placeholder="رقم الهاتف"
+            placeholder="رقم الهاتف (اختياري)"
             className="h-11 px-3.5 rounded-xl bg-[#19191F] border border-white/10 text-sm text-[#FAF8F5] text-right focus:outline-none focus:border-[#D4AF37]"
           />
           <select
@@ -123,9 +138,10 @@ export const AdminStaffPage: React.FC = () => {
 
         <button
           type="submit"
-          className="min-h-[44px] px-6 rounded-xl bg-[#D4AF37] text-[#0A0A0C] text-xs sm:text-sm font-bold hover:bg-[#E5C76B]"
+          disabled={isSubmitting}
+          className="min-h-[44px] px-6 rounded-xl bg-[#D4AF37] text-[#0A0A0C] text-xs sm:text-sm font-bold hover:bg-[#E5C76B] disabled:opacity-60"
         >
-          إضافة إلى الطاقم
+          {isSubmitting ? 'جاري التعيين...' : 'ترقية / تعيين في الفريق'}
         </button>
       </form>
 
@@ -137,7 +153,7 @@ export const AdminStaffPage: React.FC = () => {
               <tr>
                 <th className="py-3.5 px-4 font-semibold">العضو الإداري</th>
                 <th className="py-3.5 px-4 font-semibold">الدور الوظيفي</th>
-                <th className="py-3.5 px-4 font-semibold">آخر نشاط</th>
+                <th className="py-3.5 px-4 font-semibold">ربط الحساب</th>
                 <th className="py-3.5 px-4 font-semibold">الحالة</th>
                 <th className="py-3.5 px-4 font-semibold">إجراء</th>
               </tr>
@@ -151,12 +167,30 @@ export const AdminStaffPage: React.FC = () => {
                       {m.email}
                     </p>
                   </td>
-                  <td className="py-3.5 px-4 text-xs font-semibold">
-                    <span className={m.role === 'manager' ? 'text-[#D4AF37]' : 'text-[#B5B0A6]'}>
-                      {m.role === 'manager' ? 'مدير عام' : 'مشرف'}
-                    </span>
+                  <td className="py-3.5 px-4">
+                    <select
+                      value={m.role}
+                      onChange={(e) => void updateStaffRole(m.id, e.target.value as AdminRole)}
+                      aria-label={`تعديل صلاحية ${m.fullName}`}
+                      className="h-9 px-2.5 rounded-lg bg-[#19191F] border border-white/10 text-xs text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
+                    >
+                      <option value="supervisor">مشرف</option>
+                      <option value="manager">مدير عام</option>
+                    </select>
                   </td>
-                  <td className="py-3.5 px-4 text-xs text-[#B5B0A6]">{m.lastActive}</td>
+                  <td className="py-3.5 px-4 text-xs">
+                    {m.userId ? (
+                      <span className="inline-flex items-center gap-1 text-emerald-300">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>{m.lastActive}</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-amber-300">
+                        <Clock className="w-3.5 h-3.5" />
+                        <span>{m.lastActive}</span>
+                      </span>
+                    )}
+                  </td>
                   <td className="py-3.5 px-4 text-xs">
                     <span className={m.active ? 'text-emerald-400' : 'text-red-400'}>
                       {m.active ? 'مفعل' : 'موقوف'}
@@ -165,7 +199,7 @@ export const AdminStaffPage: React.FC = () => {
                   <td className="py-3.5 px-4">
                     <button
                       type="button"
-                      onClick={() => toggleActive(m.id)}
+                      onClick={() => void toggleStaffActive(m.id)}
                       className="min-h-[36px] px-3 rounded-lg bg-[#19191F] border border-white/10 text-xs text-[#FAF8F5] hover:border-[#D4AF37]"
                     >
                       {m.active ? 'إيقاف مؤقت' : 'تفعيل'}

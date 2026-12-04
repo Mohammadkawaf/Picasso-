@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   Heart,
@@ -10,6 +10,8 @@ import {
   AlertTriangle,
   ChevronRight,
   ChevronLeft,
+  Ruler,
+  BellPlus,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { calculateDiscountPercent, formatSYP } from '../../utils/currency';
@@ -17,19 +19,39 @@ import { SafeImage } from '../../components/common/SafeImage';
 import { ProductColor } from '../../types';
 import { isProductSizeAvailable, isProductVariantAvailable } from '../../config/storeConfig';
 
+const SHOE_SIZE_CHART = [
+  { size: '36', cm: '23.0 سم' },
+  { size: '37', cm: '23.5 سم' },
+  { size: '38', cm: '24.2 سم' },
+  { size: '39', cm: '24.8 سم' },
+  { size: '40', cm: '25.5 سم' },
+  { size: '41', cm: '26.2 سم' },
+];
+
 export const ProductDetailsPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { products, user, addToCart, isFavorite, toggleFavorite, showToast } = useStore();
+  const { products, user, addToCart, isFavorite, toggleFavorite, submitStockAlert, showToast } =
+    useStore();
 
   const product = products.find((p) => p.id === id);
 
   const [activeImgIdx, setActiveImgIdx] = useState(0);
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
+  const [isSizeGuideOpen, setIsSizeGuideOpen] = useState(false);
   const [zoomScale, setZoomScale] = useState(1);
   const [selectedColor, setSelectedColor] = useState<ProductColor | null>(null);
   const [selectedSize, setSelectedSize] = useState<string>('');
   const [selectionError, setSelectionError] = useState<string>('');
+
+  // Touch swipe state for mobile gallery
+  const touchStartX = useRef<number | null>(null);
+
+  // Stock alert ("نبهيني عند التوفر") state
+  const [alertPhone, setAlertPhone] = useState(user?.phone || '');
+  const [alertSize, setAlertSize] = useState('');
+  const [alertSending, setAlertSending] = useState(false);
+  const [alertSubmitted, setAlertSubmitted] = useState(false);
 
   useEffect(() => {
     setActiveImgIdx(0);
@@ -37,7 +59,16 @@ export const ProductDetailsPage: React.FC = () => {
     setSelectedColor(null);
     setSelectedSize('');
     setSelectionError('');
+    setIsSizeGuideOpen(false);
+    setAlertSubmitted(false);
+    setAlertSize('');
   }, [id]);
+
+  useEffect(() => {
+    if (user?.phone && !alertPhone) {
+      setAlertPhone(user.phone);
+    }
+  }, [user, alertPhone]);
 
   if (!product) {
     return (
@@ -60,10 +91,29 @@ export const ProductDetailsPage: React.FC = () => {
   const discount = calculateDiscountPercent(product.price, product.oldPrice);
   const fav = isFavorite(product.id);
   const inStock = product.stock > 0;
+  const unavailableSizes = product.sizes?.filter((s) => !isProductSizeAvailable(product, s)) || [];
+  const showStockAlertBox = !inStock || unavailableSizes.length > 0;
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    touchStartX.current = e.touches[0].clientX;
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    if (touchStartX.current === null || product.images.length <= 1) return;
+    const diff = touchStartX.current - e.changedTouches[0].clientX;
+    if (Math.abs(diff) > 40) {
+      if (diff > 0) {
+        setActiveImgIdx((prev) => (prev + 1) % product.images.length);
+      } else {
+        setActiveImgIdx((prev) => (prev - 1 + product.images.length) % product.images.length);
+      }
+    }
+    touchStartX.current = null;
+  };
 
   const validateSelection = (): boolean => {
     if (!inStock) {
-      setSelectionError('عذراً، هذا المنتج غير متوفر حالياً في المخزون ولا يمكن طلبه أو حجزه.');
+      setSelectionError('عذراً، هذا المنتج غير متوفر حالياً في المخزون — يمكنكِ تفعيل تنبيه التوفر بالأسفل.');
       showToast('هذا المنتج نفذت كميته حالياً', 'error');
       return false;
     }
@@ -122,6 +172,28 @@ export const ProductDetailsPage: React.FC = () => {
     navigate(reservePath);
   };
 
+  const handleSubmitStockAlert = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!alertPhone.replace(/\D/g, '') || alertPhone.replace(/\D/g, '').length < 8) {
+      showToast('يرجى إدخال رقم هاتف صحيح للتنبيه عبر واتساب', 'error');
+      return;
+    }
+    setAlertSending(true);
+    try {
+      const ok = await submitStockAlert({
+        productId: product.id,
+        colorId: selectedColor?.id || null,
+        sizeLabel: alertSize || (unavailableSizes[0] ?? ''),
+        contactPhone: alertPhone.trim(),
+      });
+      if (ok) {
+        setAlertSubmitted(true);
+      }
+    } finally {
+      setAlertSending(false);
+    }
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 pb-28 md:pb-14">
       {/* Breadcrumb */}
@@ -138,13 +210,21 @@ export const ProductDetailsPage: React.FC = () => {
       </nav>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
-        {/* Right Column (RTL): Image Gallery */}
+        {/* Right Column (RTL): Swipeable Image Gallery */}
         <div className="lg:col-span-7 space-y-4">
-          <div className="relative aspect-[4/3] w-full rounded-2xl overflow-hidden bg-[#121216] border border-white/[0.08]">
+          <div
+            onTouchStart={handleTouchStart}
+            onTouchEnd={handleTouchEnd}
+            className="relative aspect-[4/3] w-full rounded-2xl overflow-hidden bg-[#121216] border border-white/[0.08]"
+          >
             <SafeImage
               src={product.images[activeImgIdx] || product.images[0]}
               alt={product.name}
               loading="eager"
+              onClick={() => {
+                setZoomScale(1);
+                setIsLightboxOpen(true);
+              }}
               className="w-full h-full object-cover cursor-zoom-in"
             />
 
@@ -257,7 +337,7 @@ export const ProductDetailsPage: React.FC = () => {
             )}
           </div>
 
-          {/* Availability Status (Color + Explicit Text & Icon) */}
+          {/* Availability Status */}
           <div className="flex items-center gap-2 text-sm">
             {product.stock > 5 ? (
               <>
@@ -308,6 +388,15 @@ export const ProductDetailsPage: React.FC = () => {
                     onClick={() => {
                       setSelectedColor(color);
                       setSelectionError('');
+                      const colorImageUrl =
+                        color.imageUrl ||
+                        product.imageRecords?.find((img) => img.colorId === color.id)?.url;
+                      if (colorImageUrl) {
+                        const matchedIdx = product.images.findIndex((u) => u === colorImageUrl);
+                        if (matchedIdx >= 0) {
+                          setActiveImgIdx(matchedIdx);
+                        }
+                      }
                     }}
                     className={`min-h-[44px] px-3.5 py-2 rounded-xl border flex items-center gap-2 text-xs font-medium transition-all ${
                       active
@@ -326,11 +415,21 @@ export const ProductDetailsPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Size Selector (Numeric for shoes; omitted for bags unless explicitly configured) */}
+          {/* Size Selector */}
           {requiresSize && product.sizes && (
             <div className="space-y-2.5">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-[#FAF8F5]">المقاسات المتاحة:</span>
+                <div className="flex items-center gap-3">
+                  <span className="font-semibold text-[#FAF8F5]">المقاسات المتاحة:</span>
+                  <button
+                    type="button"
+                    onClick={() => setIsSizeGuideOpen(true)}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[#D4AF37] hover:underline"
+                  >
+                    <Ruler className="w-3.5 h-3.5" />
+                    <span>دليل المقاسات</span>
+                  </button>
+                </div>
                 <span className="text-[#D4AF37]">
                   {selectedSize ? `المقاس ${selectedSize}` : 'اختاري المقاس'}
                 </span>
@@ -363,11 +462,10 @@ export const ProductDetailsPage: React.FC = () => {
                   );
                 })}
               </div>
-              {product.sizes.some((s) => !isProductSizeAvailable(product, s)) && (
-                <p className="text-[11px] text-[#7C776E]">
-                  المقاسات المشطوبة غير متوفرة حالياً ولا يمكن طلبها أو حجزها.
-                </p>
-              )}
+              <p className="text-[11px] text-[#B5B0A6]">
+                القالب نظامي — يناسب مقاسكِ المعتاد.{' '}
+                {unavailableSizes.length > 0 && 'المقاسات المشطوبة نفذت حالياً.'}
+              </p>
             </div>
           )}
 
@@ -400,7 +498,7 @@ export const ProductDetailsPage: React.FC = () => {
                 className="min-h-[48px] px-5 py-3 rounded-xl bg-[#19191F] border border-[#D4AF37] text-[#D4AF37] text-sm font-bold flex items-center justify-center gap-2 hover:bg-[#D4AF37]/10 active:scale-[0.99] transition-all"
               >
                 <CalendarClock className="w-4 h-4" />
-                <span>احجز الآن</span>
+                <span>احجز 24 ساعة مجاناً</span>
               </button>
             </div>
 
@@ -412,10 +510,84 @@ export const ProductDetailsPage: React.FC = () => {
               إضافة إلى السلة ومتابعة التسوق
             </button>
           </div>
+
+          {/* Notify Me When Restocked ("نبهيني عند التوفر") */}
+          {showStockAlertBox && (
+            <div className="pt-4 border-t border-white/[0.08] space-y-3">
+              <div className="flex items-center gap-2 text-xs font-bold text-[#D4AF37]">
+                <BellPlus className="w-4 h-4 shrink-0" />
+                <span>
+                  {!inStock
+                    ? 'نفذت الكمية؟ نبهيني عبر واتساب فور التوفر'
+                    : 'مقاسكِ غير متوفر؟ نبهيني عند إعادة التوفير'}
+                </span>
+              </div>
+
+              {alertSubmitted ? (
+                <p className="text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-3">
+                  تم تسجيل طلب التنبيه بنجاح — سنتواصل معكِ عبر واتساب فور توفر القطعة.
+                </p>
+              ) : (
+                <form onSubmit={handleSubmitStockAlert} className="space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="tel"
+                      dir="ltr"
+                      value={alertPhone}
+                      onChange={(e) => setAlertPhone(e.target.value)}
+                      placeholder="رقم واتساب (09XX XXX XXX)"
+                      className="h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-xs text-[#FAF8F5] text-right focus:outline-none focus:border-[#D4AF37]"
+                    />
+                    {requiresSize && unavailableSizes.length > 0 && (
+                      <select
+                        value={alertSize}
+                        onChange={(e) => setAlertSize(e.target.value)}
+                        className="h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-xs text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
+                      >
+                        <option value="">أي مقاس غير متوفر</option>
+                        {unavailableSizes.map((sz) => (
+                          <option key={sz} value={sz}>
+                            مقاس {sz}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={alertSending}
+                    className="w-full min-h-[40px] px-4 rounded-xl bg-[#19191F] border border-[#D4AF37]/35 text-xs font-semibold text-[#D4AF37] hover:bg-[#D4AF37] hover:text-[#0A0A0C] transition-colors disabled:opacity-60"
+                  >
+                    {alertSending ? 'جاري التسجيل...' : 'نبهيني عند التوفر'}
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Fullscreen Zoom Lightbox Modal (WebView Friendly) */}
+      {/* Compact Sticky Mobile Action Bar (<= 15% viewport height) */}
+      <div className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[#0E0E12]/95 backdrop-blur-md border-t border-white/[0.1] px-4 py-2.5 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={handleOrderNow}
+          className="flex-1 min-h-[44px] rounded-xl bg-[#D4AF37] text-[#0A0A0C] text-xs font-bold flex items-center justify-center gap-1.5"
+        >
+          <ShoppingBag className="w-4 h-4" />
+          <span>اطلب الآن · {formatSYP(product.price)}</span>
+        </button>
+        <button
+          type="button"
+          onClick={handleReserveNow}
+          className="min-h-[44px] px-3.5 rounded-xl bg-[#19191F] border border-[#D4AF37]/50 text-[#D4AF37] text-xs font-bold flex items-center justify-center gap-1 shrink-0"
+        >
+          <CalendarClock className="w-4 h-4" />
+          <span>احجز 24س</span>
+        </button>
+      </div>
+
+      {/* Fullscreen Zoom Lightbox Modal */}
       {isLightboxOpen && (
         <div
           role="dialog"
@@ -454,6 +626,58 @@ export const ProductDetailsPage: React.FC = () => {
               style={{ transform: `scale(${zoomScale})` }}
               className="max-h-[80vh] max-w-full object-contain transition-transform duration-200 cursor-zoom-in rounded-lg"
             />
+          </div>
+        </div>
+      )}
+
+      {/* Shoe Size Guide Modal */}
+      {isSizeGuideOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="دليل المقاسات النسائية"
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-[#121216] border border-[#D4AF37]/30 p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
+              <div className="flex items-center gap-2 text-[#D4AF37]">
+                <Ruler className="w-5 h-5" />
+                <h2 className="text-base font-bold text-[#FAF8F5]">دليل المقاسات الأوروبية (36 – 41)</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsSizeGuideOpen(false)}
+                aria-label="إغلاق دليل المقاسات"
+                className="min-h-[36px] min-w-[36px] rounded-lg bg-[#19191F] text-[#B5B0A6] flex items-center justify-center hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-[#B5B0A6] leading-relaxed">
+              لقياس دقيق، قيسي طول القدم من الكعب حتى أطول إصبع بالمسطرة وقارنيه بالجدول:
+            </p>
+
+            <table className="w-full text-right text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-white/[0.08] text-[#D4AF37]">
+                  <th className="py-2 font-semibold">المقاس الأوروبي</th>
+                  <th className="py-2 font-semibold">طول القدم التقريبي</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.06] text-[#FAF8F5]">
+                {SHOE_SIZE_CHART.map((row) => (
+                  <tr key={row.size}>
+                    <td className="py-2.5 font-bold tabular-nums">{row.size}</td>
+                    <td className="py-2.5 text-[#B5B0A6] tabular-nums">{row.cm}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            <p className="text-[11px] text-[#7C776E] bg-[#19191F] rounded-xl p-3">
+              نصيحة بيكاسو: في القوالب ذات المقدمة المدببة، إذا كان مقاسكِ بين رقمين يُفضّل اختيار المقاس الأكبر لراحة مثالية.
+            </p>
           </div>
         </div>
       )}

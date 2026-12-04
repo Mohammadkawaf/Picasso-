@@ -9,8 +9,13 @@ import {
   Pencil,
   ShieldCheck,
   X,
+  Bell,
+  Check,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
+import { isSyntheticAuthEmail } from '../../config/storeConfig';
+
+const SHOE_SIZES = ['36', '37', '38', '39', '40', '41'];
 
 export const ProfilePage: React.FC = () => {
   const {
@@ -20,6 +25,9 @@ export const ProfilePage: React.FC = () => {
     orders,
     reservations,
     favorites,
+    customerNotifications,
+    markCustomerNotificationRead,
+    requestBrowserNotifications,
     updateProfile,
     logoutSession,
   } = useStore();
@@ -31,6 +39,7 @@ export const ProfilePage: React.FC = () => {
   const [phone, setPhone] = useState(user?.phone || '');
   const [city, setCity] = useState(user?.city || 'حلب');
   const [address, setAddress] = useState(user?.address || '');
+  const [preferredSize, setPreferredSize] = useState(user?.preferredSize || '');
 
   useEffect(() => {
     if (user) {
@@ -38,6 +47,7 @@ export const ProfilePage: React.FC = () => {
       setPhone(user.phone || '');
       setCity(user.city || 'حلب');
       setAddress(user.address || '');
+      setPreferredSize(user.preferredSize || '');
     }
   }, [user]);
 
@@ -47,7 +57,7 @@ export const ProfilePage: React.FC = () => {
         <UserCheck className="w-12 h-12 text-[#D4AF37] mx-auto stroke-[1.5]" />
         <h1 className="text-xl font-bold text-[#FAF8F5]">حسابي الشخصي</h1>
         <p className="text-sm text-[#B5B0A6]">
-          سجّلي الدخول أو أنشئي حساباً جديداً لإدارة ملفكِ الشخصي ومتابعة طلباتكِ وحجوزاتكِ.
+          سجّلي الدخول برقم هاتفكِ أو أنشئي حساباً جديداً لإدارة ملفكِ ومتابعة طلباتكِ وحجوزاتكِ.
         </p>
         <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
           <Link
@@ -67,11 +77,14 @@ export const ProfilePage: React.FC = () => {
     );
   }
 
+  const hasVisibleEmail = Boolean(user.email && !isSyntheticAuthEmail(user.email));
+
   const handleCancelEdit = () => {
     setFullName(user.fullName || '');
     setPhone(user.phone || '');
     setCity(user.city || 'حلب');
     setAddress(user.address || '');
+    setPreferredSize(user.preferredSize || '');
     setIsEditing(false);
   };
 
@@ -84,6 +97,7 @@ export const ProfilePage: React.FC = () => {
         phone: phone.trim(),
         city,
         address: address.trim(),
+        preferredSize: preferredSize.trim(),
       });
       setIsEditing(false);
     } finally {
@@ -97,8 +111,8 @@ export const ProfilePage: React.FC = () => {
         <div>
           <p className="text-xs text-[#D4AF37] mb-1">مرحباً بكِ في حسابكِ</p>
           <h1 className="text-2xl font-bold text-[#FAF8F5]">{user.fullName}</h1>
-          <p className="text-xs text-[#B5B0A6] mt-1" dir="ltr">
-            {user.email}
+          <p className="text-xs text-[#B5B0A6] mt-1 tabular-nums" dir="ltr">
+            {hasVisibleEmail ? user.email : user.phone || 'حساب PICASSO'}
           </p>
         </div>
 
@@ -173,7 +187,7 @@ export const ProfilePage: React.FC = () => {
       {!isEditing ? (
         <div className="bg-[#121216] border border-white/[0.08] rounded-2xl p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-4">
-            <h2 className="text-base font-bold text-[#D4AF37]">البيانات الشخصية وعنوان التوصيل</h2>
+            <h2 className="text-base font-bold text-[#D4AF37]">البيانات الشخصية وتفضيلات القياس</h2>
             <button
               type="button"
               onClick={() => setIsEditing(true)}
@@ -184,7 +198,7 @@ export const ProfilePage: React.FC = () => {
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-sm">
             <div className="p-3.5 rounded-xl bg-[#19191F]/60 border border-white/[0.06]">
               <p className="text-xs text-[#7C776E] mb-1">الاسم الكامل</p>
               <p className="font-medium text-[#FAF8F5]">{user.fullName || 'غير محدد'}</p>
@@ -196,12 +210,16 @@ export const ProfilePage: React.FC = () => {
               </p>
             </div>
             <div className="p-3.5 rounded-xl bg-[#19191F]/60 border border-white/[0.06]">
-              <p className="text-xs text-[#7C776E] mb-1">المحافظة</p>
-              <p className="font-medium text-[#FAF8F5]">{user.city || 'غير محدد'}</p>
+              <p className="text-xs text-[#7C776E] mb-1">مقاس الحذاء المفضل</p>
+              <p className="font-medium text-[#D4AF37] tabular-nums">
+                {user.preferredSize ? `مقاس ${user.preferredSize}` : 'غير محدد'}
+              </p>
             </div>
             <div className="p-3.5 rounded-xl bg-[#19191F]/60 border border-white/[0.06]">
-              <p className="text-xs text-[#7C776E] mb-1">العنوان</p>
-              <p className="font-medium text-[#FAF8F5]">{user.address || 'غير مضاف بعد'}</p>
+              <p className="text-xs text-[#7C776E] mb-1">المحافظة / العنوان</p>
+              <p className="font-medium text-[#FAF8F5] truncate">
+                {user.city || 'حلب'}{user.address ? ` · ${user.address}` : ''}
+              </p>
             </div>
           </div>
         </div>
@@ -211,7 +229,7 @@ export const ProfilePage: React.FC = () => {
           className="bg-[#121216] border border-[#D4AF37]/30 rounded-2xl p-6 space-y-5"
         >
           <div className="flex items-center justify-between gap-3 border-b border-white/[0.06] pb-4">
-            <h2 className="text-base font-bold text-[#D4AF37]">تعديل البيانات الشخصية وعنوان التوصيل</h2>
+            <h2 className="text-base font-bold text-[#D4AF37]">تعديل البيانات الشخصية وتفضيلات القياس</h2>
             <button
               type="button"
               onClick={handleCancelEdit}
@@ -252,9 +270,9 @@ export const ProfilePage: React.FC = () => {
                 onChange={(e) => setCity(e.target.value)}
                 className="w-full h-11 px-3.5 rounded-xl bg-[#19191F] border border-white/10 text-sm text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
               >
+                <option value="حلب">حلب</option>
                 <option value="دمشق">دمشق</option>
                 <option value="ريف دمشق">ريف دمشق</option>
-                <option value="حلب">حلب</option>
                 <option value="حمص">حمص</option>
                 <option value="اللاذقية">اللاذقية</option>
                 <option value="طرطوس">طرطوس</option>
@@ -262,7 +280,7 @@ export const ProfilePage: React.FC = () => {
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-[#B5B0A6]">العنوان</label>
+              <label className="block text-xs font-medium text-[#B5B0A6]">العنوان (اختياري)</label>
               <input
                 type="text"
                 value={address}
@@ -270,6 +288,40 @@ export const ProfilePage: React.FC = () => {
                 placeholder="الحي والشارع"
                 className="w-full h-11 px-3.5 rounded-xl bg-[#19191F] border border-white/10 text-sm text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
               />
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium text-[#B5B0A6]">مقاس الحذاء المفضل</span>
+              {preferredSize && (
+                <button
+                  type="button"
+                  onClick={() => setPreferredSize('')}
+                  className="text-[#D4AF37] hover:underline"
+                >
+                  مسح التحديد
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-6 gap-2 max-w-md">
+              {SHOE_SIZES.map((sz) => {
+                const active = preferredSize === sz;
+                return (
+                  <button
+                    key={sz}
+                    type="button"
+                    onClick={() => setPreferredSize(active ? '' : sz)}
+                    className={`min-h-[40px] rounded-xl border text-xs font-bold tabular-nums transition-colors ${
+                      active
+                        ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0A0C]'
+                        : 'bg-[#19191F] border-white/10 text-[#FAF8F5] hover:border-[#D4AF37]/40'
+                    }`}
+                  >
+                    {sz}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -292,6 +344,76 @@ export const ProfilePage: React.FC = () => {
           </div>
         </form>
       )}
+
+      {/* Customer In-App Notifications */}
+      <section className="bg-[#121216] border border-white/[0.08] rounded-2xl p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-3">
+          <div className="flex items-center gap-2">
+            <Bell className="w-4 h-4 text-[#D4AF37]" />
+            <h2 className="text-base font-bold text-[#FAF8F5]">إشعارات الطلبات والحجوزات</h2>
+          </div>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => void requestBrowserNotifications()}
+              className="text-[11px] font-semibold text-[#D4AF37] hover:underline"
+            >
+              تفعيل تنبيهات الجهاز
+            </button>
+            <span className="text-xs text-[#B5B0A6] tabular-nums">
+              {customerNotifications.filter((n) => !n.isRead).length} غير مقروء
+            </span>
+          </div>
+        </div>
+
+        {customerNotifications.length === 0 ? (
+          <p className="text-xs text-[#7C776E] py-4 text-center">
+            ستظهر هنا تحديثات تأكيد الدفع وحالة طلباتكِ وحجوزاتكِ أولاً بأول.
+          </p>
+        ) : (
+          <div className="space-y-2.5">
+            {customerNotifications.slice(0, 10).map((notif) => (
+              <div
+                key={notif.id}
+                className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                  notif.isRead
+                    ? 'bg-[#19191F]/40 border-white/[0.05]'
+                    : 'bg-[#D4AF37]/10 border-[#D4AF37]/30'
+                }`}
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <p className="text-xs font-bold text-[#FAF8F5]">{notif.title}</p>
+                    <span className="text-[10px] text-[#7C776E] tabular-nums" dir="ltr">
+                      {notif.createdAt}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#B5B0A6]">{notif.body}</p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {!notif.isRead && (
+                    <button
+                      type="button"
+                      onClick={() => markCustomerNotificationRead(notif.id)}
+                      className="min-h-[34px] px-3 rounded-lg bg-[#19191F] border border-white/10 text-[11px] text-[#D4AF37] inline-flex items-center gap-1 hover:border-[#D4AF37]"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>تمت القراءة</span>
+                    </button>
+                  )}
+                  <Link
+                    to={notif.referenceType === 'reservation' ? '/account/reservations' : '/account/orders'}
+                    className="min-h-[34px] px-3 rounded-lg bg-[#D4AF37]/15 text-[11px] font-semibold text-[#D4AF37] inline-flex items-center"
+                  >
+                    عرض التفاصيل
+                  </Link>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 };

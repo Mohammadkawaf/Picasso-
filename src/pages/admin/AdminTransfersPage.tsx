@@ -160,8 +160,27 @@ export const AdminTransfersPage: React.FC = () => {
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
-                  {/* Transfer Details */}
+                  {/* Transfer + Order Details */}
                   <div className="md:col-span-7 space-y-2 text-xs text-[#B5B0A6]">
+                    {matchingOrder && (
+                      <div className="p-3 rounded-xl bg-[#19191F]/80 border border-white/[0.06] space-y-1.5 mb-2">
+                        <p className="text-[#FAF8F5] font-semibold">
+                          العميلة: {matchingOrder.customerName} ·{' '}
+                          <span dir="ltr" className="tabular-nums text-[#D4AF37]">
+                            {matchingOrder.customerPhone}
+                          </span>{' '}
+                          · {matchingOrder.city}
+                        </p>
+                        <ul className="space-y-0.5 text-[11px] text-[#B5B0A6]">
+                          {matchingOrder.items.map((it, idx) => (
+                            <li key={idx}>
+                              • {it.productName} ({it.colorName}
+                              {it.size ? ` · مقاس ${it.size}` : ''}) ×{it.quantity}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                     <p>
                       اسم صاحب الحوالة:{' '}
                       <span className="text-[#FAF8F5] font-medium">

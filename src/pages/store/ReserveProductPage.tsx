@@ -6,7 +6,6 @@ import { formatSYP } from '../../utils/currency';
 import { SafeImage } from '../../components/common/SafeImage';
 import {
   RESERVATION_DURATION_HOURS,
-  STORE_OFFICIAL_ADDRESS,
   isProductVariantAvailable,
 } from '../../config/storeConfig';
 import { Reservation } from '../../types';
@@ -22,6 +21,7 @@ export const ReserveProductPage: React.FC = () => {
     user,
     isAuthLoading,
     isSupabaseEnabled,
+    storeSettings,
     createReservationRequest,
     createOrderFromReservation,
     showToast,
@@ -130,7 +130,7 @@ export const ReserveProductPage: React.FC = () => {
             <li>• لا توجد أي رسوم للحجز.</li>
             <li>
               • يمكن استلام المنتج من عنوان المتجر:{' '}
-              <span className="text-[#D4AF37] font-semibold">{STORE_OFFICIAL_ADDRESS}</span> خلال المهلة.
+              <span className="text-[#D4AF37] font-semibold">{storeSettings.officialPickupAddress}</span> خلال المهلة.
             </li>
             <li>
               • أو تحويل قيمته عبر <span className="text-[#D4AF37] font-semibold">شام كاش</span> لتأكيد الشراء والاحتفاظ بحق الاستلام لاحقاً.
@@ -193,7 +193,7 @@ export const ReserveProductPage: React.FC = () => {
         size,
         customerName: customerName.trim(),
         customerPhone: customerPhone.trim(),
-        pickupBranch: STORE_OFFICIAL_ADDRESS,
+        pickupBranch: storeSettings.officialPickupAddress,
       });
       if (res) {
         setConfirmedReservation(res);
@@ -284,7 +284,7 @@ export const ReserveProductPage: React.FC = () => {
             <span className="block text-xs font-medium text-[#B5B0A6]">عنوان المتجر الرسمي للاستلام</span>
             <div className="flex items-center gap-2.5 p-3.5 rounded-xl bg-[#19191F] border border-[#D4AF37]/25 text-sm text-[#FAF8F5]">
               <MapPin className="w-4 h-4 text-[#D4AF37] shrink-0" />
-              <span>{STORE_OFFICIAL_ADDRESS}</span>
+              <span>{storeSettings.officialPickupAddress}</span>
             </div>
           </div>
 

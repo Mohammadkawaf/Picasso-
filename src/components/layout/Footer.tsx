@@ -2,11 +2,11 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { MapPin, Phone, Mail, ShieldCheck } from 'lucide-react';
 import { PicassoLogo } from '../common/PicassoLogo';
+import { PWAInstallButton } from '../common/PWAInstallButton';
 import { useStore } from '../../context/StoreContext';
-import { STORE_OFFICIAL_ADDRESS } from '../../config/storeConfig';
 
 export const Footer: React.FC = () => {
-  const { categories, canAccessAdmin } = useStore();
+  const { categories, canAccessAdmin, storeSettings } = useStore();
   const shoeCategories = categories.filter((c) => c.group === 'shoes');
   const bagCategories = categories.filter((c) => c.group === 'bags');
 
@@ -20,6 +20,7 @@ export const Footer: React.FC = () => {
             <p className="text-sm text-[#B5B0A6] leading-relaxed">
               دار متخصصة في الأحذية والحقائب النسائية الفاخرة. نصمم وننتقي قطعاً تجمع بين الحرفية العالية والأناقة العصرية لتبدأ أناقتكِ من أدق التفاصيل.
             </p>
+            <PWAInstallButton variant="card" />
             {canAccessAdmin && (
               <div className="pt-2">
                 <Link
@@ -73,31 +74,35 @@ export const Footer: React.FC = () => {
             <ul className="space-y-3 text-sm text-[#B5B0A6]">
               <li className="flex items-start gap-2.5">
                 <MapPin className="w-4 h-4 text-[#D4AF37] shrink-0 mt-1" />
-                <span>{STORE_OFFICIAL_ADDRESS}</span>
+                <span>{storeSettings.officialPickupAddress}</span>
               </li>
               <li className="flex items-center gap-2.5">
                 <Phone className="w-4 h-4 text-[#D4AF37] shrink-0" />
                 <span dir="ltr" className="tabular-nums">
-                  +963 11 334 8900
+                  {storeSettings.contactPhone}
                 </span>
               </li>
               <li className="flex items-center gap-2.5">
                 <Mail className="w-4 h-4 text-[#D4AF37] shrink-0" />
-                <span dir="ltr">concierge@picasso-sy.com</span>
+                <span dir="ltr">{storeSettings.contactEmail}</span>
               </li>
             </ul>
 
-            <div className="mt-5 pt-4 border-t border-white/[0.06] flex items-center gap-4 text-xs text-[#B5B0A6]">
+            <div className="mt-5 pt-4 border-t border-white/[0.06] flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-[#B5B0A6]">
               <Link to="/account" className="hover:text-[#D4AF37] transition-colors">
                 حسابي
               </Link>
               <span aria-hidden="true">·</span>
-              <Link to="/account/orders" className="hover:text-[#D4AF37] transition-colors">
-                طلباتي
+              <Link to="/contact" className="hover:text-[#D4AF37] transition-colors">
+                تواصل معنا
               </Link>
               <span aria-hidden="true">·</span>
-              <Link to="/account/reservations" className="hover:text-[#D4AF37] transition-colors">
-                حجوزاتي
+              <Link to="/privacy" className="hover:text-[#D4AF37] transition-colors">
+                الخصوصية
+              </Link>
+              <span aria-hidden="true">·</span>
+              <Link to="/terms" className="hover:text-[#D4AF37] transition-colors">
+                الشروط والأحكام
               </Link>
             </div>
           </div>

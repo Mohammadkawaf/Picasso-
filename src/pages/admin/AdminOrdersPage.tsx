@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { MessageCircle, Copy, Check, X } from 'lucide-react';
+import { MessageCircle, Copy, Check, X, Printer, Download } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { formatSYP } from '../../utils/currency';
 import { Order, OrderStatus } from '../../types';
+import { OrderReceiptModal } from '../../components/common/OrderReceiptModal';
 import {
   buildWhatsAppPaymentConfirmationUrl,
   formatWhatsAppPaymentConfirmationText,
@@ -19,17 +20,26 @@ const STATUS_OPTIONS: { value: OrderStatus; label: string }[] = [
   { value: 'cancelled', label: 'ملغى' },
 ];
 
+const STATUS_LABEL_MAP: Record<OrderStatus, string> = STATUS_OPTIONS.reduce(
+  (acc, item) => ({ ...acc, [item.value]: item.label }),
+  {} as Record<OrderStatus, string>
+);
+
 export const AdminOrdersPage: React.FC = () => {
-  const { orders, updateOrderStatus, showToast } = useStore();
+  const { orders, storeSettings, updateOrderStatus, showToast } = useStore();
   const [filterStatus, setFilterStatus] = useState<'all' | OrderStatus>('all');
   const [whatsAppOrder, setWhatsAppOrder] = useState<Order | null>(null);
+  const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
   const [copiedWa, setCopiedWa] = useState(false);
 
   const filtered =
     filterStatus === 'all' ? orders : orders.filter((o) => o.status === filterStatus);
 
   const handleCopyWhatsApp = async (order: Order) => {
-    const text = formatWhatsAppPaymentConfirmationText(order);
+    const text = formatWhatsAppPaymentConfirmationText(
+      order,
+      storeSettings.officialPickupAddress
+    );
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -48,14 +58,81 @@ export const AdminOrdersPage: React.FC = () => {
     setTimeout(() => setCopiedWa(false), 2200);
   };
 
+  const handleExportCsv = () => {
+    if (filtered.length === 0) {
+      showToast('لا توجد طلبات لتصديرها في الفلتر الحالي', 'info');
+      return;
+    }
+
+    const escapeCsv = (value: string | number) => {
+      const str = String(value ?? '');
+      return `"${str.replace(/"/g, '""')}"`;
+    };
+
+    const headers = [
+      'رقم الطلب',
+      'التاريخ',
+      'العميلة',
+      'الهاتف',
+      'المحافظة',
+      'العنوان',
+      'الإجمالي (SYP)',
+      'الحالة',
+      'تفاصيل المنتجات',
+    ];
+
+    const rows = filtered.map((ord) => {
+      const itemsSummary = ord.items
+        .map(
+          (i) =>
+            `${i.productName} (${i.colorName}${i.size ? ` - ${i.size}` : ''}) x${i.quantity}`
+        )
+        .join(' | ');
+      return [
+        escapeCsv(ord.orderNumber),
+        escapeCsv(ord.createdAt),
+        escapeCsv(ord.customerName),
+        escapeCsv(ord.customerPhone),
+        escapeCsv(ord.city),
+        escapeCsv(ord.address),
+        escapeCsv(ord.totalAmount),
+        escapeCsv(STATUS_LABEL_MAP[ord.status] || ord.status),
+        escapeCsv(itemsSummary),
+      ].join(',');
+    });
+
+    const csvContent = `\uFEFF${headers.map(escapeCsv).join(',')}\n${rows.join('\n')}`;
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `picasso-orders-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showToast('تم تصدير ملف الطلبات CSV بنجاح', 'success');
+  };
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-[#FAF8F5]">إدارة الطلبات</h1>
-          <p className="text-xs sm:text-sm text-[#B5B0A6] mt-1">
-            متابعة طلبات الشراء وتحديث حالة الطلب وإرسال تأكيد الواتساب للعميلة.
-          </p>
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-bold text-[#FAF8F5]">إدارة الطلبات</h1>
+            <p className="text-xs sm:text-sm text-[#B5B0A6] mt-1">
+              متابعة طلبات الشراء، طباعة الوصولات، تصدير CSV، وإرسال تأكيد الواتساب للعميلة.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="min-h-[42px] px-4 rounded-xl bg-[#121216] border border-[#D4AF37]/40 text-xs font-bold text-[#D4AF37] inline-flex items-center gap-2 hover:bg-[#D4AF37]/10 transition-colors"
+          >
+            <Download className="w-4 h-4" />
+            <span>تصدير CSV ({filtered.length})</span>
+          </button>
         </div>
 
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
@@ -97,13 +174,16 @@ export const AdminOrdersPage: React.FC = () => {
                 <th className="py-3.5 px-4 font-semibold">المحافظة والعنوان</th>
                 <th className="py-3.5 px-4 font-semibold">الإجمالي (SYP)</th>
                 <th className="py-3.5 px-4 font-semibold">الحالة</th>
-                <th className="py-3.5 px-4 font-semibold">واتساب</th>
+                <th className="py-3.5 px-4 font-semibold">إجراءات</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06]">
               {filtered.map((ord) => (
                 <tr key={ord.id}>
-                  <td className="py-3.5 px-4 text-xs font-bold text-[#FAF8F5] tabular-nums whitespace-nowrap" dir="ltr">
+                  <td
+                    className="py-3.5 px-4 text-xs font-bold text-[#FAF8F5] tabular-nums whitespace-nowrap"
+                    dir="ltr"
+                  >
                     {ord.orderNumber}
                   </td>
                   <td className="py-3.5 px-4">
@@ -113,7 +193,7 @@ export const AdminOrdersPage: React.FC = () => {
                     </p>
                   </td>
                   <td className="py-3.5 px-4 text-xs text-[#B5B0A6]">
-                    {ord.city} — {ord.address}
+                    {ord.channel === 'in_store' ? 'مبيع مباشر بالمحل' : `${ord.city} — ${ord.address}`}
                   </td>
                   <td className="py-3.5 px-4 text-xs font-bold text-[#D4AF37] tabular-nums whitespace-nowrap">
                     {formatSYP(ord.totalAmount)}
@@ -135,14 +215,25 @@ export const AdminOrdersPage: React.FC = () => {
                     </select>
                   </td>
                   <td className="py-3.5 px-4">
-                    <button
-                      type="button"
-                      onClick={() => setWhatsAppOrder(ord)}
-                      className="min-h-[36px] px-3 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-emerald-500/25 transition-colors whitespace-nowrap"
-                    >
-                      <MessageCircle className="w-3.5 h-3.5" />
-                      <span>رسالة واتساب</span>
-                    </button>
+                    <div className="inline-flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setReceiptOrder(ord)}
+                        className="min-h-[36px] px-3 rounded-lg bg-[#19191F] border border-white/15 text-[#FAF8F5] text-xs font-semibold inline-flex items-center gap-1.5 hover:border-[#D4AF37] hover:text-[#D4AF37] transition-colors whitespace-nowrap"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        <span>طباعة وصل</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setWhatsAppOrder(ord)}
+                        className="min-h-[36px] px-3 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-emerald-500/25 transition-colors whitespace-nowrap"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>واتساب</span>
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -178,7 +269,10 @@ export const AdminOrdersPage: React.FC = () => {
             </div>
 
             <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-[#FAF8F5] bg-[#19191F] border border-white/[0.08] rounded-xl p-4 max-h-64 overflow-y-auto">
-              {formatWhatsAppPaymentConfirmationText(whatsAppOrder)}
+              {formatWhatsAppPaymentConfirmationText(
+                whatsAppOrder,
+                storeSettings.officialPickupAddress
+              )}
             </pre>
 
             <div className="flex flex-wrap items-center justify-end gap-2.5">
@@ -201,7 +295,10 @@ export const AdminOrdersPage: React.FC = () => {
               </button>
 
               <a
-                href={buildWhatsAppPaymentConfirmationUrl(whatsAppOrder)}
+                href={buildWhatsAppPaymentConfirmationUrl(
+                  whatsAppOrder,
+                  storeSettings.officialPickupAddress
+                )}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="min-h-[42px] px-5 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-2 hover:bg-emerald-500 transition-colors"
@@ -213,6 +310,14 @@ export const AdminOrdersPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Printable Order Receipt Modal */}
+      <OrderReceiptModal
+        order={receiptOrder}
+        storeName={storeSettings.storeName}
+        pickupAddress={storeSettings.officialPickupAddress}
+        onClose={() => setReceiptOrder(null)}
+      />
     </div>
   );
 };

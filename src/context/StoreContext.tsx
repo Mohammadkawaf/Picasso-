@@ -1,16 +1,22 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AdminAuditLog,
   AdminNotification,
   AdminRole,
   AdminStaffMember,
+  AppNotification,
   CartItem,
   Category,
   CustomerSummary,
+  InventoryMovement,
   Order,
   Product,
   ProductColor,
+  ProductMatrixInput,
   Reservation,
   ShamCashSettings,
+  StockAlert,
+  StoreSettings,
   TransferProof,
   UserProfile,
 } from '../types';
@@ -23,28 +29,39 @@ import {
   MOCK_STAFF,
 } from '../data/adminMockData';
 import {
+  DEFAULT_STORE_SETTINGS,
   EMPTY_SHAMCASH_SETTINGS,
   RESERVATION_DURATION_HOURS,
   STORE_OFFICIAL_ADDRESS,
+  buildSyntheticPhoneAuthEmail,
   canSubmitTransferProof,
   computeReservationExpiry,
+  isEmailIdentifier,
   isProductSizeAvailable,
   isShamCashConfigured,
 } from '../config/storeConfig';
 import { isSupabaseEnabled, supabase } from '../lib/supabase';
 import {
+  addProductColorInDb,
+  addProductImageInDb,
   addStaffInDb,
   adjustProductStockInDb,
+  assignStaffByEmailInDb,
   cancelReservationInDb,
   createOrderInDb,
   createProductInDb,
+  createProductMatrixInDb,
   createReservationInDb,
+  deleteProductImageInDb,
   deleteProductInDb,
   ensureSupabaseSession,
+  fetchAuditLogsFromDb,
   fetchCategoriesFromDb,
   fetchCurrentStaffRoleFromDb,
+  fetchCustomerNotificationsFromDb,
   fetchCustomersForAdmin,
   fetchFavoritesFromDb,
+  fetchInventoryMovementsFromDb,
   fetchOrdersFromDb,
   fetchProductsFromDb,
   fetchProfileFromDb,
@@ -53,10 +70,16 @@ import {
   fetchShamCashSettingsFromDb,
   fetchStaffForAdmin,
   fetchStaffNotificationsFromDb,
+  fetchStockAlertsForAdmin,
+  fetchStoreSettingsFromDb,
   fetchTransferProofsFromDb,
   markStaffNotificationReadInDb,
+  recordInStoreSaleInDb,
   releaseExpiredReservationsInDb,
+  resolveLoginEmailInDb,
   reviewTransferProofInDb,
+  saveCategoryInDb,
+  submitStockAlertInDb,
   submitTransferProofInDb,
   toggleFavoriteInDb,
   toggleStaffActiveInDb,
@@ -65,6 +88,10 @@ import {
   updateProfileInDb,
   updateReservationStatusInDb,
   updateShamCashSettingsInDb,
+  updateStaffRoleInDb,
+  updateStockAlertStatusInDb,
+  updateStoreSettingsInDb,
+  updateVariantStockInDb,
 } from '../services/supabaseStore';
 
 interface ToastMessage {
@@ -80,6 +107,7 @@ interface StoreContextValue {
   serverClockOffsetMs: number;
   products: Product[];
   categories: Category[];
+  allCategories: Category[];
   cart: CartItem[];
   isCartOpen: boolean;
   setIsCartOpen: (open: boolean) => void;
@@ -91,7 +119,13 @@ interface StoreContextValue {
   customers: CustomerSummary[];
   staffMembers: AdminStaffMember[];
   notifications: AdminNotification[];
+  customerNotifications: AppNotification[];
+  auditLogs: AdminAuditLog[];
+  stockAlerts: StockAlert[];
+  inventoryMovements: InventoryMovement[];
   markNotificationRead: (id: string) => Promise<void> | void;
+  markCustomerNotificationRead: (id: string) => Promise<void> | void;
+  requestBrowserNotifications: () => Promise<boolean>;
   toasts: ToastMessage[];
   showToast: (text: string, type?: 'success' | 'error' | 'info') => void;
   dismissToast: (id: string) => void;
@@ -102,11 +136,12 @@ interface StoreContextValue {
   toggleFavorite: (productId: string) => Promise<void> | void;
   isFavorite: (productId: string) => boolean;
   loginSession: (profile: UserProfile) => void;
-  loginWithPassword: (email: string, password: string) => Promise<boolean>;
+  loginWithPassword: (identifier: string, password: string) => Promise<boolean>;
   registerWithPassword: (payload: {
     fullName: string;
-    email: string;
+    email?: string;
     phone: string;
+    preferredSize?: string;
     password: string;
   }) => Promise<'signed_in' | 'confirm_email' | 'error'>;
   requestPasswordReset: (email: string) => Promise<boolean>;
@@ -130,15 +165,55 @@ interface StoreContextValue {
     pickupBranch?: string;
   }) => Promise<Reservation | null>;
   cancelReservation: (reservationId: string) => Promise<void> | void;
+  submitStockAlert: (payload: {
+    productId: string;
+    colorId?: string | null;
+    sizeLabel?: string;
+    contactPhone: string;
+  }) => Promise<boolean>;
+  updateStockAlertStatus: (alertId: string, status: StockAlert['status']) => Promise<void> | void;
+  recordInStoreSale: (payload: {
+    variantId: string;
+    quantity: number;
+    customerName?: string;
+    customerPhone?: string;
+    notes?: string;
+  }) => Promise<Order | null>;
   addProduct: (product: Product) => Promise<void> | void;
+  createProductMatrix: (input: ProductMatrixInput) => Promise<boolean>;
   updateProduct: (product: Product) => Promise<void> | void;
   adjustProductStock: (productId: string, delta: number) => Promise<void> | void;
+  updateVariantStock: (variantId: string, stockQuantity: number) => Promise<void> | void;
+  addProductColor: (payload: {
+    productId: string;
+    colorName: string;
+    colorHex: string;
+    imageUrl?: string;
+    initialStock?: number;
+  }) => Promise<void> | void;
+  addProductImage: (payload: {
+    productId: string;
+    imageUrl: string;
+    colorId?: string | null;
+    isPrimary?: boolean;
+  }) => Promise<void> | void;
+  deleteProductImage: (imageId: string, productId?: string) => Promise<void> | void;
   deleteProduct: (productId: string) => Promise<void> | void;
+  saveCategory: (payload: {
+    id?: string;
+    name: string;
+    group: 'shoes' | 'bags';
+    description: string;
+    sortOrder: number;
+    isActive: boolean;
+  }) => Promise<void> | void;
   updateOrderStatus: (orderId: string, status: Order['status']) => Promise<void> | void;
   updateReservationStatus: (reservationId: string, status: Reservation['status']) => Promise<void> | void;
   shamCashSettings: ShamCashSettings;
   isShamCashReady: boolean;
   updateShamCashSettings: (settings: ShamCashSettings) => Promise<void> | void;
+  storeSettings: StoreSettings;
+  updateStoreSettings: (settings: StoreSettings) => Promise<void> | void;
   transferProofs: TransferProof[];
   submitTransferProof: (payload: {
     orderId: string;
@@ -155,6 +230,13 @@ interface StoreContextValue {
     phone: string;
     role: AdminRole;
   }) => Promise<void> | void;
+  assignStaffByEmail: (payload: {
+    email: string;
+    role: AdminRole;
+    fullName?: string;
+    phone?: string;
+  }) => Promise<boolean>;
+  updateStaffRole: (staffId: string, role: AdminRole) => Promise<void> | void;
   toggleStaffActive: (id: string) => Promise<void> | void;
 }
 
@@ -181,7 +263,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [products, setProducts] = useState<Product[]>(() =>
     isSupabaseEnabled ? [] : readStorage('picasso_products_v2', INITIAL_PRODUCTS)
   );
-  const [categories, setCategories] = useState<Category[]>(CATEGORIES);
+  const [allCategories, setAllCategories] = useState<Category[]>(
+    CATEGORIES.map((c, idx) => ({ ...c, sortOrder: idx, isActive: true }))
+  );
+  const categories = useMemo(
+    () => allCategories.filter((c) => c.isActive !== false),
+    [allCategories]
+  );
   const [cart, setCart] = useState<CartItem[]>(() => readStorage('picasso_cart_v1', []));
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [favorites, setFavorites] = useState<string[]>(() =>
@@ -205,16 +293,78 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     isSupabaseEnabled ? [] : MOCK_STAFF
   );
   const [notifications, setNotifications] = useState<AdminNotification[]>([]);
+  const [customerNotifications, setCustomerNotifications] = useState<AppNotification[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
+  const [stockAlerts, setStockAlerts] = useState<StockAlert[]>(() =>
+    isSupabaseEnabled ? [] : readStorage('picasso_stock_alerts_v1', [])
+  );
+  const [inventoryMovements, setInventoryMovements] = useState<InventoryMovement[]>(() =>
+    isSupabaseEnabled ? [] : readStorage('picasso_inv_movements_v1', [])
+  );
   const [serverClockOffsetMs, setServerClockOffsetMs] = useState<number>(0);
   const [shamCashSettings, setShamCashSettings] = useState<ShamCashSettings>(() =>
     isSupabaseEnabled
       ? EMPTY_SHAMCASH_SETTINGS
       : readStorage('picasso_shamcash_settings_v1', EMPTY_SHAMCASH_SETTINGS)
   );
+  const [storeSettings, setStoreSettings] = useState<StoreSettings>(() =>
+    isSupabaseEnabled
+      ? DEFAULT_STORE_SETTINGS
+      : readStorage('picasso_store_settings_v1', DEFAULT_STORE_SETTINGS)
+  );
   const [transferProofs, setTransferProofs] = useState<TransferProof[]>(() =>
     isSupabaseEnabled ? [] : readStorage('picasso_transfer_proofs_v1', [])
   );
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const realtimeTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((text: string, type: 'success' | 'error' | 'info' = 'success') => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev, { id, type, text }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3400);
+  }, []);
+
+  const pushBrowserNotification = useCallback((title: string, body?: string) => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (Notification.permission === 'granted') {
+      try {
+        new Notification(title, {
+          body: body || '',
+          icon: '/pwa-192x192.png',
+        });
+      } catch {
+        // Ignore in WebViews blocking Notification constructor
+      }
+    }
+  }, []);
+
+  const requestBrowserNotifications = useCallback(async (): Promise<boolean> => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      showToast('هذا المتصفح لا يدعم تنبيهات النظام الخارجية', 'info');
+      return false;
+    }
+    if (Notification.permission === 'granted') {
+      showToast('التنبيهات الفورية مفعلة بالفعل', 'success');
+      return true;
+    }
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm === 'granted') {
+        showToast('تم تفعيل التنبيهات الفورية بنجاح', 'success');
+        return true;
+      }
+      showToast('لم يتم منح إذن التنبيهات', 'info');
+      return false;
+    } catch {
+      return false;
+    }
+  }, [showToast]);
+
+  const dismissToast = (id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  };
 
   // Persist local fallback state only when Supabase is not configured
   useEffect(() => {
@@ -229,8 +379,22 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     writeStorage('picasso_orders_v1', orders);
     writeStorage('picasso_reservations_v2', reservations);
     writeStorage('picasso_shamcash_settings_v1', shamCashSettings);
+    writeStorage('picasso_store_settings_v1', storeSettings);
     writeStorage('picasso_transfer_proofs_v1', transferProofs);
-  }, [products, favorites, user, orders, reservations, shamCashSettings, transferProofs]);
+    writeStorage('picasso_stock_alerts_v1', stockAlerts);
+    writeStorage('picasso_inv_movements_v1', inventoryMovements);
+  }, [
+    products,
+    favorites,
+    user,
+    orders,
+    reservations,
+    shamCashSettings,
+    storeSettings,
+    transferProofs,
+    stockAlerts,
+    inventoryMovements,
+  ]);
 
   const hydrateFromSupabase = useCallback(async () => {
     if (!isSupabaseEnabled || !supabase) {
@@ -241,24 +405,31 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       await releaseExpiredReservationsInDb();
 
-      const [cats, prods, settings, serverNowMs] = await Promise.all([
-        fetchCategoriesFromDb(),
+      const { data: sessionData } = await supabase.auth.getSession();
+      const authUser = sessionData.session?.user;
+      const isSignedInRealUser = Boolean(authUser && !authUser.is_anonymous);
+
+      const role = isSignedInRealUser && authUser
+        ? await fetchCurrentStaffRoleFromDb(authUser.id)
+        : null;
+
+      const [cats, prods, settings, stSettings, serverNowMs] = await Promise.all([
+        fetchCategoriesFromDb(Boolean(role)),
         fetchProductsFromDb(),
         fetchShamCashSettingsFromDb(),
+        fetchStoreSettingsFromDb(),
         fetchServerNowFromDb(),
       ]);
 
       if (serverNowMs !== null) {
         setServerClockOffsetMs(serverNowMs - Date.now());
       }
-      if (cats.length > 0) setCategories(cats);
-      if (prods.length > 0) setProducts(prods);
+      if (cats.length > 0) setAllCategories(cats);
+      setProducts(prods);
       setShamCashSettings(settings);
+      setStoreSettings(stSettings);
 
-      const { data: sessionData } = await supabase.auth.getSession();
-      const authUser = sessionData.session?.user;
-
-      if (!authUser || authUser.is_anonymous) {
+      if (!isSignedInRealUser || !authUser) {
         setUser(null);
         setStaffRole(null);
         setFavorites([]);
@@ -268,16 +439,20 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setCustomers([]);
         setStaffMembers([]);
         setNotifications([]);
+        setCustomerNotifications([]);
+        setAuditLogs([]);
+        setStockAlerts([]);
+        setInventoryMovements([]);
         return;
       }
 
-      const [profile, role, favs, ords, resvs, proofs] = await Promise.all([
+      const [profile, favs, ords, resvs, proofs, custNotifs] = await Promise.all([
         fetchProfileFromDb(authUser.id),
-        fetchCurrentStaffRoleFromDb(authUser.id),
         fetchFavoritesFromDb(authUser.id),
         fetchOrdersFromDb(),
         fetchReservationsFromDb(),
         fetchTransferProofsFromDb(),
+        fetchCustomerNotificationsFromDb(authUser.id),
       ]);
 
       setUser(
@@ -289,6 +464,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             'عميلة بيكاسو',
           email: authUser.email || '',
           phone: (authUser.user_metadata?.phone as string | undefined) || '',
+          preferredSize: (authUser.user_metadata?.preferred_size as string | undefined) || '',
           city: 'حلب',
         }
       );
@@ -297,24 +473,37 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setOrders(ords);
       setReservations(resvs);
       setTransferProofs(proofs);
+      setCustomerNotifications(custNotifs);
 
       if (role) {
-        const [custs, notifs] = await Promise.all([
+        const [custs, notifs, alerts, movements] = await Promise.all([
           fetchCustomersForAdmin(),
           fetchStaffNotificationsFromDb(),
+          fetchStockAlertsForAdmin(),
+          fetchInventoryMovementsFromDb(),
         ]);
         setCustomers(custs);
         setNotifications(notifs);
+        setStockAlerts(alerts);
+        setInventoryMovements(movements);
         if (role === 'manager') {
-          const staffList = await fetchStaffForAdmin();
+          const [staffList, logs] = await Promise.all([
+            fetchStaffForAdmin(),
+            fetchAuditLogsFromDb(),
+          ]);
           setStaffMembers(staffList);
+          setAuditLogs(logs);
         } else {
           setStaffMembers([]);
+          setAuditLogs([]);
         }
       } else {
         setCustomers([]);
         setStaffMembers([]);
         setNotifications([]);
+        setAuditLogs([]);
+        setStockAlerts([]);
+        setInventoryMovements([]);
       }
     } finally {
       setIsAuthLoading(false);
@@ -332,19 +521,123 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => subscription.unsubscribe();
   }, [hydrateFromSupabase]);
 
+  // Supabase Realtime: sync public catalog/settings & user/staff live events
+  useEffect(() => {
+    if (!isSupabaseEnabled || !supabase) return;
+
+    const scheduleRefresh = () => {
+      if (realtimeTimerRef.current) {
+        window.clearTimeout(realtimeTimerRef.current);
+      }
+      realtimeTimerRef.current = window.setTimeout(() => {
+        void hydrateFromSupabase();
+      }, 350);
+    };
+
+    const publicChannel = supabase
+      .channel('picasso-public-realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'products' },
+        scheduleRefresh
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'product_variants' },
+        scheduleRefresh
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'categories' },
+        scheduleRefresh
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'store_settings' },
+        scheduleRefresh
+      )
+      .subscribe();
+
+    return () => {
+      if (realtimeTimerRef.current) {
+        window.clearTimeout(realtimeTimerRef.current);
+      }
+      if (supabase) {
+        void supabase.removeChannel(publicChannel);
+      }
+    };
+  }, [hydrateFromSupabase]);
+
+  useEffect(() => {
+    if (!isSupabaseEnabled || !supabase || !user?.id) return;
+
+    const scheduleSessionRefresh = () => {
+      if (realtimeTimerRef.current) {
+        window.clearTimeout(realtimeTimerRef.current);
+      }
+      realtimeTimerRef.current = window.setTimeout(() => {
+        void hydrateFromSupabase();
+      }, 350);
+    };
+
+    const sessionChannel = supabase
+      .channel(`picasso-session-${user.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'orders' },
+        (payload) => {
+          if (payload.eventType === 'INSERT' && staffRole) {
+            showToast('وصل طلب جديد للمتجر الآن', 'info');
+            pushBrowserNotification('PICASSO – طلب جديد', 'تم تسجيل طلب جديد في المتجر الآن');
+          }
+          scheduleSessionRefresh();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'reservations' },
+        scheduleSessionRefresh
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'transfer_proofs' },
+        (payload) => {
+          if (payload.eventType === 'INSERT' && staffRole) {
+            showToast('أُرسل إثبات تحويل شام كاش جديد للمراجعة', 'info');
+            pushBrowserNotification('PICASSO – حوالة شام كاش جديدة', 'بانتظار مراجعة الإدارة وتأكيد الدفع');
+          }
+          scheduleSessionRefresh();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'stock_alerts' },
+        scheduleSessionRefresh
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'notifications' },
+        (payload) => {
+          if (payload.eventType === 'INSERT') {
+            const newRow = payload.new as { recipient_user_id?: string | null; title?: string; body?: string } | undefined;
+            if (newRow?.recipient_user_id === user.id && newRow?.title) {
+              showToast(newRow.title, 'info');
+              pushBrowserNotification(newRow.title, newRow.body || '');
+            }
+          }
+          scheduleSessionRefresh();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      if (supabase) {
+        void supabase.removeChannel(sessionChannel);
+      }
+    };
+  }, [user?.id, staffRole, hydrateFromSupabase, showToast, pushBrowserNotification]);
+
   const isShamCashReady = isShamCashConfigured(shamCashSettings);
-
-  const showToast = (text: string, type: 'success' | 'error' | 'info' = 'success') => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setToasts((prev) => [...prev, { id, type, text }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3400);
-  };
-
-  const dismissToast = (id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  };
 
   const addToCart = (
     product: Product,
@@ -426,25 +719,32 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     showToast(`أهلاً بكِ ${profile.fullName} في متجر بيكاسو`, 'success');
   };
 
-  const loginWithPassword = async (email: string, password: string): Promise<boolean> => {
+  const loginWithPassword = async (identifier: string, password: string): Promise<boolean> => {
+    const trimmed = identifier.trim();
     if (!isSupabaseEnabled || !supabase) {
-      const derivedName = email.split('@')[0] || 'عميلة بيكاسو';
+      const isEmail = isEmailIdentifier(trimmed);
       loginSession({
         id: `usr-${Date.now()}`,
-        fullName: derivedName,
-        email: email.trim(),
-        phone: '',
+        fullName: isEmail ? trimmed.split('@')[0] : 'عميلة بيكاسو',
+        email: isEmail ? trimmed : buildSyntheticPhoneAuthEmail(trimmed),
+        phone: isEmail ? '' : trimmed,
         city: 'حلب',
       });
       return true;
     }
 
+    const resolvedEmail = await resolveLoginEmailInDb(trimmed);
+    if (!resolvedEmail) {
+      showToast('بيانات الدخول غير صحيحة', 'error');
+      return false;
+    }
+
     const { data, error } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
+      email: resolvedEmail,
       password,
     });
     if (error || !data.user) {
-      showToast('البريد الإلكتروني أو كلمة المرور غير صحيحة', 'error');
+      showToast('رقم الهاتف / البريد الإلكتروني أو كلمة المرور غير صحيحة', 'error');
       return false;
     }
     await hydrateFromSupabase();
@@ -454,28 +754,33 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const registerWithPassword = async (payload: {
     fullName: string;
-    email: string;
+    email?: string;
     phone: string;
+    preferredSize?: string;
     password: string;
   }): Promise<'signed_in' | 'confirm_email' | 'error'> => {
+    const cleanEmail = payload.email?.trim() || buildSyntheticPhoneAuthEmail(payload.phone);
+
     if (!isSupabaseEnabled || !supabase) {
       loginSession({
         id: `usr-${Date.now()}`,
         fullName: payload.fullName.trim(),
-        email: payload.email.trim(),
+        email: cleanEmail,
         phone: payload.phone.trim(),
+        preferredSize: payload.preferredSize || '',
         city: 'حلب',
       });
       return 'signed_in';
     }
 
     const { data, error } = await supabase.auth.signUp({
-      email: payload.email.trim(),
+      email: cleanEmail,
       password: payload.password,
       options: {
         data: {
           full_name: payload.fullName.trim(),
           phone: payload.phone.trim(),
+          preferred_size: payload.preferredSize || '',
         },
       },
     });
@@ -761,6 +1066,152 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     showToast('تم إلغاء الحجز وتحرير القطعة للمخزون', 'info');
   };
 
+  const submitStockAlert = async (payload: {
+    productId: string;
+    colorId?: string | null;
+    sizeLabel?: string;
+    contactPhone: string;
+  }): Promise<boolean> => {
+    if (isSupabaseEnabled) {
+      try {
+        await submitStockAlertInDb(payload);
+        showToast('تم تسجيل طلبكِ — سننبّهكِ فور توفر المقاس من جديد', 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر تسجيل طلب التنبيه', 'error');
+        return false;
+      }
+    }
+
+    const product = products.find((p) => p.id === payload.productId);
+    const col = product?.colors.find((c) => c.id === payload.colorId);
+    const created: StockAlert = {
+      id: `alt-${Date.now()}`,
+      productId: payload.productId,
+      productName: product?.name,
+      colorId: payload.colorId || null,
+      colorName: col?.name,
+      sizeLabel: payload.sizeLabel,
+      contactPhone: payload.contactPhone,
+      status: 'waiting',
+      createdAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+    };
+    setStockAlerts((prev) => [created, ...prev]);
+    showToast('تم تسجيل طلبكِ — سننبّهكِ فور توفر المقاس من جديد', 'success');
+    return true;
+  };
+
+  const updateStockAlertStatus = async (alertId: string, status: StockAlert['status']) => {
+    if (isSupabaseEnabled) {
+      try {
+        await updateStockAlertStatusInDb(alertId, status);
+        await hydrateFromSupabase();
+        showToast('تم تحديث حالة طلب التوفر', 'success');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر التحديث', 'error');
+      }
+      return;
+    }
+    setStockAlerts((prev) => prev.map((a) => (a.id === alertId ? { ...a, status } : a)));
+    showToast('تم تحديث حالة طلب التوفر', 'success');
+  };
+
+  const recordInStoreSale = async (payload: {
+    variantId: string;
+    quantity: number;
+    customerName?: string;
+    customerPhone?: string;
+    notes?: string;
+  }): Promise<Order | null> => {
+    if (isSupabaseEnabled) {
+      try {
+        const order = await recordInStoreSaleInDb(payload);
+        await hydrateFromSupabase();
+        showToast(`تم تثبيت البيع المباشر (${order.orderNumber}) وخصم المخزون`, 'success');
+        return order;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر تثبيت البيع المباشر', 'error');
+        return null;
+      }
+    }
+
+    let matchedProduct: Product | undefined;
+    let matchedVariantName = '';
+    let matchedSize = '';
+    for (const p of products) {
+      const v = p.variants?.find((item) => item.id === payload.variantId);
+      if (v) {
+        matchedProduct = p;
+        matchedVariantName = v.colorName || 'أسود';
+        matchedSize = v.sizeLabel || '';
+        break;
+      }
+    }
+    if (!matchedProduct) return null;
+
+    const saleOrder: Order = {
+      id: `pos-${Date.now()}`,
+      orderNumber: `POS-${Math.floor(1000 + Math.random() * 8999)}`,
+      channel: 'in_store',
+      customerName: payload.customerName?.trim() || 'زبونة المحل',
+      customerPhone: payload.customerPhone?.trim() || '—',
+      city: 'حلب',
+      address: storeSettings.officialPickupAddress,
+      notes: payload.notes || 'بيع مباشر داخل المحل',
+      items: [
+        {
+          productId: matchedProduct.id,
+          productName: matchedProduct.name,
+          colorName: matchedVariantName,
+          size: matchedSize || undefined,
+          quantity: payload.quantity,
+          unitPrice: matchedProduct.price,
+          image: matchedProduct.images[0],
+        },
+      ],
+      totalAmount: matchedProduct.price * payload.quantity,
+      status: 'delivered',
+      createdAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+    };
+    setOrders((prev) => [saleOrder, ...prev]);
+    setProducts((prev) =>
+      prev.map((p) => {
+        if (p.id !== matchedProduct!.id) return p;
+        const nextVars = p.variants?.map((v) =>
+          v.id === payload.variantId
+            ? {
+                ...v,
+                stockQuantity: Math.max(0, v.stockQuantity - payload.quantity),
+                availableQuantity: Math.max(0, v.availableQuantity - payload.quantity),
+              }
+            : v
+        );
+        return {
+          ...p,
+          variants: nextVars,
+          stock: Math.max(0, p.stock - payload.quantity),
+        };
+      })
+    );
+    setInventoryMovements((prev) => [
+      {
+        id: `mov-${Date.now()}`,
+        productId: matchedProduct!.id,
+        variantId: payload.variantId,
+        movementType: 'in_store_sale',
+        quantityDelta: -payload.quantity,
+        unitPriceSyp: matchedProduct!.price,
+        productNameSnapshot: matchedProduct!.name,
+        variantLabelSnapshot: `${matchedVariantName}${matchedSize ? ` · ${matchedSize}` : ''}`,
+        note: `بيع مباشر في المحل — فاتورة ${saleOrder.orderNumber}`,
+        createdAt: saleOrder.createdAt,
+      },
+      ...prev,
+    ]);
+    showToast(`تم تثبيت البيع المباشر (${saleOrder.orderNumber})`, 'success');
+    return saleOrder;
+  };
+
   const addProduct = async (product: Product) => {
     if (isSupabaseEnabled) {
       try {
@@ -774,6 +1225,64 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
     setProducts((prev) => [product, ...prev]);
     showToast(`تمت إضافة المنتج "${product.name}" بنجاح`, 'success');
+  };
+
+  const createProductMatrix = async (input: ProductMatrixInput): Promise<boolean> => {
+    if (isSupabaseEnabled) {
+      try {
+        await createProductMatrixInDb(input);
+        await hydrateFromSupabase();
+        showToast(`تمت إضافة "${input.name}" مع كامل الألوان والمقاسات`, 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر حفظ المنتج', 'error');
+        return false;
+      }
+    }
+
+    const cat = categories.find((c) => c.id === input.categoryId) || categories[0];
+    const prodId = `pic-${Date.now()}`;
+    const colors: ProductColor[] = input.colors.map((c, idx) => ({
+      id: `col-${prodId}-${idx}`,
+      name: c.name,
+      hex: c.hex,
+      imageUrl: input.images[idx] || input.images[0],
+    }));
+    const variants = input.matrix.map((cell, idx) => ({
+      id: `var-${prodId}-${idx}`,
+      productId: prodId,
+      colorId: colors[cell.colorIndex]?.id || colors[0].id,
+      colorName: colors[cell.colorIndex]?.name || colors[0].name,
+      colorHex: colors[cell.colorIndex]?.hex || colors[0].hex,
+      sizeId: cell.sizeLabel ? `sz-${cell.sizeLabel}` : null,
+      sizeLabel: cell.sizeLabel || null,
+      stockQuantity: cell.stockQuantity,
+      reservedQuantity: 0,
+      availableQuantity: cell.stockQuantity,
+    }));
+    const total = variants.reduce((s, v) => s + v.availableQuantity, 0);
+    const newProd: Product = {
+      id: prodId,
+      sku: input.sku,
+      name: input.name,
+      description: input.description,
+      price: input.price,
+      oldPrice: input.oldPrice,
+      material: input.material,
+      images: input.images,
+      categoryId: cat.id,
+      categorySlug: cat.slug,
+      categoryName: cat.name,
+      group: cat.group,
+      colors,
+      sizes: input.sizes,
+      variants,
+      stock: total,
+      isNew: true,
+    };
+    setProducts((prev) => [newProd, ...prev]);
+    showToast(`تمت إضافة "${input.name}" بنجاح`, 'success');
+    return true;
   };
 
   const updateProduct = async (product: Product) => {
@@ -809,6 +1318,182 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       )
     );
     showToast('تم تحديث كمية المخزون', 'success');
+  };
+
+  const updateVariantStock = async (variantId: string, stockQuantity: number) => {
+    if (isSupabaseEnabled) {
+      try {
+        await updateVariantStockInDb(variantId, stockQuantity);
+        await hydrateFromSupabase();
+        showToast('تم تحديث مخزون المقاس/اللون بنجاح', 'success');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر تحديث مخزون المتغير', 'error');
+      }
+      return;
+    }
+    setProducts((prev) =>
+      prev.map((p) => {
+        if (!p.variants?.some((v) => v.id === variantId)) return p;
+        const nextVariants = p.variants.map((v) =>
+          v.id === variantId
+            ? {
+                ...v,
+                stockQuantity,
+                availableQuantity: Math.max(0, stockQuantity - v.reservedQuantity),
+              }
+            : v
+        );
+        return {
+          ...p,
+          variants: nextVariants,
+          stock: nextVariants.reduce((sum, v) => sum + v.availableQuantity, 0),
+        };
+      })
+    );
+    showToast('تم تحديث مخزون المقاس/اللون بنجاح', 'success');
+  };
+
+  const addProductColor = async (payload: {
+    productId: string;
+    colorName: string;
+    colorHex: string;
+    imageUrl?: string;
+    initialStock?: number;
+  }) => {
+    if (isSupabaseEnabled) {
+      try {
+        await addProductColorInDb(payload);
+        await hydrateFromSupabase();
+        showToast(`تمت إضافة اللون "${payload.colorName}" بنجاح`, 'success');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر إضافة اللون الجديد', 'error');
+      }
+      return;
+    }
+
+    const newColorId = `col-${Date.now()}`;
+    setProducts((prev) =>
+      prev.map((p) => {
+        if (p.id !== payload.productId) return p;
+        return {
+          ...p,
+          colors: [
+            ...p.colors,
+            {
+              id: newColorId,
+              name: payload.colorName,
+              hex: payload.colorHex,
+              imageUrl: payload.imageUrl,
+            },
+          ],
+          images: payload.imageUrl ? [...p.images, payload.imageUrl] : p.images,
+        };
+      })
+    );
+    showToast(`تمت إضافة اللون "${payload.colorName}"`, 'success');
+  };
+
+  const addProductImage = async (payload: {
+    productId: string;
+    imageUrl: string;
+    colorId?: string | null;
+    isPrimary?: boolean;
+  }) => {
+    if (isSupabaseEnabled) {
+      try {
+        await addProductImageInDb(payload);
+        await hydrateFromSupabase();
+        showToast('تمت إضافة الصورة للمنتج بنجاح', 'success');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر إضافة الصورة', 'error');
+      }
+      return;
+    }
+
+    setProducts((prev) =>
+      prev.map((p) =>
+        p.id === payload.productId
+          ? {
+              ...p,
+              images: payload.isPrimary
+                ? [payload.imageUrl, ...p.images]
+                : [...p.images, payload.imageUrl],
+            }
+          : p
+      )
+    );
+    showToast('تمت إضافة الصورة للمنتج', 'success');
+  };
+
+  const deleteProductImage = async (imageId: string, productId?: string) => {
+    if (isSupabaseEnabled) {
+      try {
+        await deleteProductImageInDb(imageId);
+        await hydrateFromSupabase();
+        showToast('تم حذف الصورة بنجاح', 'info');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر حذف الصورة', 'error');
+      }
+      return;
+    }
+    if (!productId) return;
+    setProducts((prev) =>
+      prev.map((p) =>
+        p.id === productId && p.imageRecords
+          ? {
+              ...p,
+              imageRecords: p.imageRecords.filter((i) => i.id !== imageId),
+              images: p.imageRecords.filter((i) => i.id !== imageId).map((i) => i.url),
+            }
+          : p
+      )
+    );
+  };
+
+  const saveCategory = async (payload: {
+    id?: string;
+    name: string;
+    group: 'shoes' | 'bags';
+    description: string;
+    sortOrder: number;
+    isActive: boolean;
+  }) => {
+    if (isSupabaseEnabled) {
+      try {
+        await saveCategoryInDb(payload);
+        await hydrateFromSupabase();
+        showToast(payload.id ? 'تم تحديث التصنيف بنجاح' : 'تمت إضافة التصنيف الجديد بنجاح', 'success');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر حفظ التصنيف', 'error');
+      }
+      return;
+    }
+
+    const groupLabel = payload.group === 'shoes' ? 'أحذية نسائية' : 'حقائب نسائية';
+    if (payload.id) {
+      setAllCategories((prev) =>
+        prev.map((c) =>
+          c.id === payload.id
+            ? { ...c, ...payload, groupLabel }
+            : c
+        )
+      );
+    } else {
+      setAllCategories((prev) => [
+        ...prev,
+        {
+          id: `cat-${Date.now()}`,
+          slug: `${payload.group}-${Date.now().toString(36)}`,
+          name: payload.name,
+          group: payload.group,
+          groupLabel,
+          description: payload.description,
+          sortOrder: payload.sortOrder,
+          isActive: payload.isActive,
+        },
+      ]);
+    }
+    showToast(payload.id ? 'تم تحديث التصنيف بنجاح' : 'تمت إضافة التصنيف الجديد بنجاح', 'success');
   };
 
   const deleteProduct = async (productId: string) => {
@@ -891,6 +1576,28 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } else {
       showToast('تم تحديث الإعدادات — حساب شام كاش غير مكتمل حالياً', 'info');
     }
+  };
+
+  const updateStoreSettings = async (next: StoreSettings) => {
+    if (isSupabaseEnabled && supabase) {
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const uid = sessionData.session?.user?.id;
+        if (!uid) throw new Error('يرجى تسجيل الدخول بحساب المدير العام');
+        const saved = await updateStoreSettingsInDb(next, uid);
+        setStoreSettings(saved);
+        showToast('تم حفظ بيانات المتجر الرسمية بنجاح', 'success');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر حفظ بيانات المتجر', 'error');
+      }
+      return;
+    }
+
+    setStoreSettings({
+      ...next,
+      updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+    });
+    showToast('تم حفظ بيانات المتجر الرسمية بنجاح', 'success');
   };
 
   const submitTransferProof = async (payload: {
@@ -1012,6 +1719,71 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     showToast(`تم رفض إثبات التحويل للطلب ${target.orderNumber}`, 'info');
   };
 
+  const assignStaffByEmail = async (payload: {
+    email: string;
+    role: AdminRole;
+    fullName?: string;
+    phone?: string;
+  }): Promise<boolean> => {
+    if (isSupabaseEnabled) {
+      try {
+        const assigned = await assignStaffByEmailInDb(payload);
+        await hydrateFromSupabase();
+        showToast(
+          assigned.userId
+            ? `تمت ترقية ${assigned.fullName} إلى ${assigned.role === 'manager' ? 'مدير عام' : 'مشرف'} بنجاح`
+            : `تم تسجيل ${assigned.email} في الفريق وسيتفعل تلقائياً عند دخوله`,
+          'success'
+        );
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر تعيين المشرف', 'error');
+        return false;
+      }
+    }
+
+    const cleanEmail = payload.email.trim().toLowerCase();
+    setStaffMembers((prev) => {
+      const exists = prev.find((m) => m.email.toLowerCase() === cleanEmail);
+      if (exists) {
+        return prev.map((m) =>
+          m.email.toLowerCase() === cleanEmail
+            ? { ...m, role: payload.role, active: true }
+            : m
+        );
+      }
+      return [
+        {
+          id: `stf-${Date.now()}`,
+          fullName: payload.fullName?.trim() || cleanEmail.split('@')[0],
+          email: cleanEmail,
+          phone: payload.phone?.trim() || '—',
+          role: payload.role,
+          active: true,
+          lastActive: 'مضاف حديثاً',
+        },
+        ...prev,
+      ];
+    });
+    showToast('تمت ترقية الحساب إلى فريق الإدارة بنجاح', 'success');
+    return true;
+  };
+
+  const updateStaffRole = async (staffId: string, role: AdminRole) => {
+    if (isSupabaseEnabled) {
+      try {
+        await updateStaffRoleInDb(staffId, role);
+        await hydrateFromSupabase();
+        showToast('تم تعديل الصلاحية بنجاح', 'success');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر تعديل الدور', 'error');
+      }
+      return;
+    }
+    setStaffMembers((prev) => prev.map((m) => (m.id === staffId ? { ...m, role } : m)));
+    showToast('تم تعديل الصلاحية بنجاح', 'success');
+  };
+
   const addStaffMember = async (payload: {
     fullName: string;
     email: string;
@@ -1073,6 +1845,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
+  const markCustomerNotificationRead = async (id: string) => {
+    setCustomerNotifications((prev) =>
+      prev.map((n) => (n.id === id ? { ...n, isRead: true } : n))
+    );
+    if (isSupabaseEnabled) {
+      await markStaffNotificationReadInDb(id);
+    }
+  };
+
   const canAccessAdmin = isSupabaseEnabled
     ? staffRole === 'manager' || staffRole === 'supervisor'
     : true;
@@ -1086,6 +1867,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         serverClockOffsetMs,
         products,
         categories,
+        allCategories,
         cart,
         isCartOpen,
         setIsCartOpen,
@@ -1097,7 +1879,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         customers,
         staffMembers,
         notifications,
+        customerNotifications,
+        auditLogs,
+        stockAlerts,
+        inventoryMovements,
         markNotificationRead,
+        markCustomerNotificationRead,
+        requestBrowserNotifications,
         toasts,
         showToast,
         dismissToast,
@@ -1117,20 +1905,33 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         createOrderFromReservation,
         createReservationRequest,
         cancelReservation,
+        submitStockAlert,
+        updateStockAlertStatus,
+        recordInStoreSale,
         addProduct,
+        createProductMatrix,
         updateProduct,
         adjustProductStock,
+        updateVariantStock,
+        addProductColor,
+        addProductImage,
+        deleteProductImage,
         deleteProduct,
+        saveCategory,
         updateOrderStatus,
         updateReservationStatus,
         shamCashSettings,
         isShamCashReady,
         updateShamCashSettings,
+        storeSettings,
+        updateStoreSettings,
         transferProofs,
         submitTransferProof,
         approveTransferProof,
         rejectTransferProof,
         addStaffMember,
+        assignStaffByEmail,
+        updateStaffRole,
         toggleStaffActive,
       }}
     >
