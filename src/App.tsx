@@ -4,6 +4,7 @@ import { StoreProvider, useStore } from './context/StoreContext';
 import { StoreLayout } from './components/layout/StoreLayout';
 import { ToastContainer } from './components/common/ToastContainer';
 import { OfflineIndicator } from './components/common/OfflineIndicator';
+import { ErrorBoundary } from './components/common/ErrorBoundary';
 
 import { HomePage } from './pages/store/HomePage';
 import { CategoryPage } from './pages/store/CategoryPage';
@@ -63,7 +64,8 @@ function PasswordRecoveryRedirect() {
 
 export default function App() {
   return (
-    <BrowserRouter>
+    <ErrorBoundary>
+      <BrowserRouter>
       <StoreProvider>
         <ScrollToTop />
         <PasswordRecoveryRedirect />
@@ -240,5 +242,6 @@ export default function App() {
         <ToastContainer />
       </StoreProvider>
     </BrowserRouter>
+    </ErrorBoundary>
   );
 }

@@ -54,6 +54,7 @@ import {
   createProductInDb,
   createProductMatrixInDb,
   createReservationInDb,
+  deleteCategoryInDb,
   deleteNotificationInDb,
   deleteProductImageInDb,
   deleteProductInDb,
@@ -226,6 +227,7 @@ interface StoreContextValue {
     sortOrder: number;
     isActive: boolean;
   }) => Promise<void> | void;
+  deleteCategory: (categoryId: string) => Promise<void> | void;
   updateOrderStatus: (orderId: string, status: Order['status']) => Promise<void> | void;
   updateReservationStatus: (reservationId: string, status: Reservation['status']) => Promise<void> | void;
   shamCashSettings: ShamCashSettings;
@@ -811,6 +813,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const toggleFavorite = async (productId: string) => {
     const exists = favorites.includes(productId);
     if (isSupabaseEnabled) {
+      if (!user) {
+        showToast('يرجى تسجيل الدخول لإضافة المنتج إلى المفضلة', 'info');
+        return;
+      }
       try {
         const uid = await ensureSupabaseSession();
         await toggleFavoriteInDb(uid, productId, exists);
@@ -884,7 +890,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     preferredSize?: string;
     password: string;
   }): Promise<'signed_in' | 'confirm_email' | 'error'> => {
-    const cleanEmail = payload.email?.trim() || buildSyntheticPhoneAuthEmail(payload.phone);
+    const cleanEmail = (payload.email || '').trim().toLowerCase();
+    if (!cleanEmail || !isEmailIdentifier(cleanEmail)) {
+      showToast('يرجى إدخال بريد إلكتروني صحيح لإتمام إنشاء الحساب', 'error');
+      return 'error';
+    }
 
     if (!isSupabaseEnabled || !supabase) {
       loginSession({
@@ -1723,6 +1733,28 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     showToast(payload.id ? 'تم تحديث التصنيف بنجاح' : 'تمت إضافة التصنيف الجديد بنجاح', 'success');
   };
 
+  const deleteCategory = async (categoryId: string) => {
+    const hasProducts = products.some((p) => p.categoryId === categoryId);
+    if (hasProducts) {
+      showToast('لا يمكن حذف تصنيف يحتوي على منتجات حالية؛ يمكنك إخفاؤه أو نقل المنتجات أولاً.', 'error');
+      return;
+    }
+
+    if (isSupabaseEnabled) {
+      try {
+        await deleteCategoryInDb(categoryId);
+        await hydrateFromSupabase();
+        showToast('تم حذف التصنيف بنجاح', 'info');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر حذف التصنيف', 'error');
+      }
+      return;
+    }
+
+    setAllCategories((prev) => prev.filter((c) => c.id !== categoryId));
+    showToast('تم حذف التصنيف بنجاح', 'info');
+  };
+
   const deleteProduct = async (productId: string) => {
     if (isSupabaseEnabled) {
       try {
@@ -2202,6 +2234,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         deleteProductImage,
         deleteProduct,
         saveCategory,
+        deleteCategory,
         updateOrderStatus,
         updateReservationStatus,
         shamCashSettings,

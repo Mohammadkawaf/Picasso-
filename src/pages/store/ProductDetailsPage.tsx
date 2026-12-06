@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   Heart,
   Maximize2,
@@ -35,9 +35,18 @@ const SHOE_SIZE_CHART = [
 
 export const ProductDetailsPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
+  const location = useLocation();
   const navigate = useNavigate();
-  const { products, user, addToCart, isFavorite, toggleFavorite, submitStockAlert, showToast } =
-    useStore();
+  const {
+    products,
+    user,
+    isSupabaseEnabled,
+    addToCart,
+    isFavorite,
+    toggleFavorite,
+    submitStockAlert,
+    showToast,
+  } = useStore();
 
   const product = products.find((p) => p.id === id);
 
@@ -222,6 +231,12 @@ export const ProductDetailsPage: React.FC = () => {
 
   const handleSubmitStockAlert = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!user && isSupabaseEnabled) {
+      const currentPath = `${location.pathname}${location.search}`;
+      showToast('يرجى تسجيل الدخول لتفعيل تنبيه التوفر — ستعودين تلقائياً لنفس المنتج', 'info');
+      navigate(`/login?redirect=${encodeURIComponent(currentPath)}`);
+      return;
+    }
     if (!alertPhone.replace(/\D/g, '') || alertPhone.replace(/\D/g, '').length < 8) {
       showToast('يرجى إدخال رقم هاتف صحيح للتنبيه عبر واتساب', 'error');
       return;
@@ -356,7 +371,15 @@ export const ProductDetailsPage: React.FC = () => {
             </h1>
             <button
               type="button"
-              onClick={() => toggleFavorite(product.id)}
+              onClick={() => {
+                if (!user && isSupabaseEnabled) {
+                  const currentPath = `${location.pathname}${location.search}`;
+                  showToast('يرجى تسجيل الدخول لحفظ المنتج في المفضلة', 'info');
+                  navigate(`/login?redirect=${encodeURIComponent(currentPath)}`);
+                  return;
+                }
+                void toggleFavorite(product.id);
+              }}
               aria-label={fav ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}
               className="min-h-[44px] min-w-[44px] rounded-xl bg-[#19191F] border border-white/10 flex items-center justify-center hover:border-[#D4AF37] shrink-0"
             >

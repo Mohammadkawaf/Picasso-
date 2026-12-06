@@ -1259,6 +1259,7 @@ SET search_path = public
 AS $$
 DECLARE
   v_uid uuid := auth.uid();
+  v_role public.admin_role_enum := public.current_staff_role();
   v_product public.products;
   v_color_id uuid;
   v_size_id uuid;
@@ -1267,8 +1268,8 @@ DECLARE
   v_per_size_stock integer;
   v_remainder integer;
 BEGIN
-  IF NOT public.is_manager() THEN
-    RAISE EXCEPTION 'Manager permission required';
+  IF v_role IS NULL OR v_uid IS NULL THEN
+    RAISE EXCEPTION 'Staff permission required';
   END IF;
 
   INSERT INTO public.products (sku, category_id, name, description, price, is_new, is_active)
@@ -1308,7 +1309,7 @@ BEGIN
   END IF;
 
   INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, new_data)
-  VALUES (v_uid, 'manager', 'create_product', 'product', v_product.id::text, jsonb_build_object('sku', v_product.sku, 'name', v_product.name));
+  VALUES (v_uid, v_role, 'create_product', 'product', v_product.id::text, jsonb_build_object('sku', v_product.sku, 'name', v_product.name));
 
   RETURN v_product;
 END;
@@ -1327,8 +1328,8 @@ AS $$
 DECLARE
   v_variant record;
 BEGIN
-  IF NOT public.is_manager() THEN
-    RAISE EXCEPTION 'Manager permission required';
+  IF NOT public.is_active_staff() THEN
+    RAISE EXCEPTION 'Staff permission required';
   END IF;
 
   SELECT * INTO v_variant
@@ -2246,6 +2247,7 @@ SET search_path = public
 AS $$
 DECLARE
   v_uid uuid := auth.uid();
+  v_role public.admin_role_enum := public.current_staff_role();
   v_product public.products;
   v_color_ids uuid[] := ARRAY[]::uuid[];
   v_size_ids jsonb := '{}'::jsonb;
@@ -2260,8 +2262,8 @@ DECLARE
   v_qty integer;
   v_total_added integer := 0;
 BEGIN
-  IF NOT public.is_manager() THEN
-    RAISE EXCEPTION 'Manager permission required';
+  IF v_role IS NULL OR v_uid IS NULL THEN
+    RAISE EXCEPTION 'Staff permission required';
   END IF;
 
   INSERT INTO public.products (sku, category_id, name, description, price, old_price, material, is_new, is_active)
@@ -2368,7 +2370,7 @@ BEGIN
   END IF;
 
   INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, new_data)
-  VALUES (v_uid, 'manager', 'create_product_matrix', 'product', v_product.id::text, jsonb_build_object('sku', v_product.sku, 'name', v_product.name, 'initial_stock', v_total_added));
+  VALUES (v_uid, v_role, 'create_product_matrix', 'product', v_product.id::text, jsonb_build_object('sku', v_product.sku, 'name', v_product.name, 'initial_stock', v_total_added));
 
   RETURN v_product;
 END;
@@ -2424,58 +2426,62 @@ DROP POLICY IF EXISTS "staff_delete_manager_only" ON public.staff_members;
 CREATE POLICY "staff_delete_manager_only" ON public.staff_members
   FOR DELETE USING (public.is_manager());
 
--- الكتالوج (قراءة للجميع، تعديل للمدير العام فقط)
+-- الكتالوج (قراءة للجميع، إدارة كاملة للمدير العام والمشرفين)
 DROP POLICY IF EXISTS "categories_public_read" ON public.categories;
 CREATE POLICY "categories_public_read" ON public.categories
   FOR SELECT USING (is_active = true OR public.is_active_staff());
 
 DROP POLICY IF EXISTS "categories_manager_write" ON public.categories;
-CREATE POLICY "categories_manager_write" ON public.categories
-  FOR ALL USING (public.is_manager()) WITH CHECK (public.is_manager());
+DROP POLICY IF EXISTS "categories_staff_write" ON public.categories;
+CREATE POLICY "categories_staff_write" ON public.categories
+  FOR ALL USING (public.is_active_staff()) WITH CHECK (public.is_active_staff());
 
 DROP POLICY IF EXISTS "products_public_read" ON public.products;
 CREATE POLICY "products_public_read" ON public.products
   FOR SELECT USING (is_active = true OR public.is_active_staff());
 
 DROP POLICY IF EXISTS "products_manager_write" ON public.products;
-CREATE POLICY "products_manager_write" ON public.products
-  FOR ALL USING (public.is_manager()) WITH CHECK (public.is_manager());
+DROP POLICY IF EXISTS "products_staff_write" ON public.products;
+CREATE POLICY "products_staff_write" ON public.products
+  FOR ALL USING (public.is_active_staff()) WITH CHECK (public.is_active_staff());
 
 DROP POLICY IF EXISTS "products_staff_update" ON public.products;
-CREATE POLICY "products_staff_update" ON public.products
-  FOR UPDATE USING (public.is_active_staff()) WITH CHECK (public.is_active_staff());
 
 DROP POLICY IF EXISTS "product_images_public_read" ON public.product_images;
 CREATE POLICY "product_images_public_read" ON public.product_images
   FOR SELECT USING (true);
 
 DROP POLICY IF EXISTS "product_images_manager_write" ON public.product_images;
-CREATE POLICY "product_images_manager_write" ON public.product_images
-  FOR ALL USING (public.is_manager()) WITH CHECK (public.is_manager());
+DROP POLICY IF EXISTS "product_images_staff_write" ON public.product_images;
+CREATE POLICY "product_images_staff_write" ON public.product_images
+  FOR ALL USING (public.is_active_staff()) WITH CHECK (public.is_active_staff());
 
 DROP POLICY IF EXISTS "product_colors_public_read" ON public.product_colors;
 CREATE POLICY "product_colors_public_read" ON public.product_colors
   FOR SELECT USING (true);
 
 DROP POLICY IF EXISTS "product_colors_manager_write" ON public.product_colors;
-CREATE POLICY "product_colors_manager_write" ON public.product_colors
-  FOR ALL USING (public.is_manager()) WITH CHECK (public.is_manager());
+DROP POLICY IF EXISTS "product_colors_staff_write" ON public.product_colors;
+CREATE POLICY "product_colors_staff_write" ON public.product_colors
+  FOR ALL USING (public.is_active_staff()) WITH CHECK (public.is_active_staff());
 
 DROP POLICY IF EXISTS "product_sizes_public_read" ON public.product_sizes;
 CREATE POLICY "product_sizes_public_read" ON public.product_sizes
   FOR SELECT USING (true);
 
 DROP POLICY IF EXISTS "product_sizes_manager_write" ON public.product_sizes;
-CREATE POLICY "product_sizes_manager_write" ON public.product_sizes
-  FOR ALL USING (public.is_manager()) WITH CHECK (public.is_manager());
+DROP POLICY IF EXISTS "product_sizes_staff_write" ON public.product_sizes;
+CREATE POLICY "product_sizes_staff_write" ON public.product_sizes
+  FOR ALL USING (public.is_active_staff()) WITH CHECK (public.is_active_staff());
 
 DROP POLICY IF EXISTS "product_variants_public_read" ON public.product_variants;
 CREATE POLICY "product_variants_public_read" ON public.product_variants
   FOR SELECT USING (is_active = true OR public.is_active_staff());
 
 DROP POLICY IF EXISTS "product_variants_manager_write" ON public.product_variants;
-CREATE POLICY "product_variants_manager_write" ON public.product_variants
-  FOR ALL USING (public.is_manager()) WITH CHECK (public.is_manager());
+DROP POLICY IF EXISTS "product_variants_staff_write" ON public.product_variants;
+CREATE POLICY "product_variants_staff_write" ON public.product_variants
+  FOR ALL USING (public.is_active_staff()) WITH CHECK (public.is_active_staff());
 
 -- Favorites
 DROP POLICY IF EXISTS "favorites_own_all" ON public.favorites;

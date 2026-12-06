@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
-import { FolderTree, ArrowLeft, Plus, Pencil, Eye, EyeOff, Lock, X, Check } from 'lucide-react';
+import { FolderTree, ArrowLeft, Plus, Pencil, Eye, EyeOff, Trash2, X, Check } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { AdminRole, Category } from '../../types';
 
 export const AdminCategoriesPage: React.FC = () => {
   const { role } = useOutletContext<{ role: AdminRole }>();
-  const { allCategories, products, saveCategory, showToast } = useStore();
-  const isManager = role === 'manager';
+  const { allCategories, products, saveCategory, deleteCategory, showToast } = useStore();
+  const canManageCategories = role === 'manager' || role === 'supervisor';
 
   const [showAddForm, setShowAddForm] = useState(false);
   const [name, setName] = useState('');
@@ -28,7 +28,7 @@ export const AdminCategoriesPage: React.FC = () => {
 
   const handleCreateCategory = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isManager) return;
+    if (!canManageCategories) return;
     if (!name.trim()) {
       showToast('يرجى إدخال اسم التصنيف', 'error');
       return;
@@ -55,7 +55,7 @@ export const AdminCategoriesPage: React.FC = () => {
   };
 
   const handleSaveEdit = async (cat: Category) => {
-    if (!isManager) return;
+    if (!canManageCategories) return;
     if (!editName.trim()) {
       showToast('يرجى إدخال اسم التصنيف', 'error');
       return;
@@ -72,7 +72,7 @@ export const AdminCategoriesPage: React.FC = () => {
   };
 
   const toggleActive = async (cat: Category) => {
-    if (!isManager) return;
+    if (!canManageCategories) return;
     await saveCategory({
       id: cat.id,
       name: cat.name,
@@ -100,7 +100,7 @@ export const AdminCategoriesPage: React.FC = () => {
           const isEditing = editingId === cat.id;
           const isActive = cat.isActive !== false;
 
-          if (isEditing && isManager) {
+          if (isEditing && canManageCategories) {
             return (
               <div key={cat.id} className="py-4 space-y-3 bg-[#19191F]/60 rounded-xl p-3 my-2">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -188,7 +188,7 @@ export const AdminCategoriesPage: React.FC = () => {
                 <span className="text-xs font-medium text-[#D4AF37] tabular-nums">
                   {count} منتجات
                 </span>
-                {isManager && (
+                {canManageCategories && (
                   <>
                     <button
                       type="button"
@@ -207,6 +207,15 @@ export const AdminCategoriesPage: React.FC = () => {
                     >
                       {isActive ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                       <span>{isActive ? 'إخفاء' : 'تفعيل'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void deleteCategory(cat.id)}
+                      aria-label={`حذف ${cat.name}`}
+                      title="حذف التصنيف"
+                      className="min-h-[34px] min-w-[34px] rounded-lg bg-[#19191F] border border-white/10 text-[#7C776E] hover:text-red-400 hover:border-red-500/30 flex items-center justify-center"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </>
                 )}
@@ -235,7 +244,7 @@ export const AdminCategoriesPage: React.FC = () => {
           </p>
         </div>
 
-        {isManager ? (
+        {canManageCategories && (
           <button
             type="button"
             onClick={() => setShowAddForm((prev) => !prev)}
@@ -244,15 +253,10 @@ export const AdminCategoriesPage: React.FC = () => {
             <Plus className="w-4 h-4" />
             <span>{showAddForm ? 'إلغاء الإضافة' : 'إضافة تصنيف جديد'}</span>
           </button>
-        ) : (
-          <div className="inline-flex items-center gap-2 px-4 min-h-[44px] rounded-xl bg-[#121216] border border-white/10 text-xs text-[#B5B0A6] self-start">
-            <Lock className="w-4 h-4 text-[#D4AF37]" />
-            <span>إضافة أو تعديل التصنيفات متاح للمدير العام فقط</span>
-          </div>
         )}
       </div>
 
-      {showAddForm && isManager && (
+      {showAddForm && canManageCategories && (
         <form
           onSubmit={handleCreateCategory}
           className="bg-[#121216] border border-[#D4AF37]/30 rounded-2xl p-5 space-y-4"

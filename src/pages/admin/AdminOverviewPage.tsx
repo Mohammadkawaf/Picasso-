@@ -98,7 +98,7 @@ export const AdminOverviewPage: React.FC = () => {
         <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#121216] border border-[#D4AF37]/25 text-xs text-[#D4AF37] self-start">
           <ShieldCheck className="w-4 h-4" />
           <span>
-            {role === 'manager' ? 'صلاحيات المدير العام الكاملة' : 'صلاحيات المشرف المحدودة'}
+            {role === 'manager' ? 'صلاحيات المدير العام الكاملة' : 'صلاحيات المشرف (المنشورات والطلبات والعملاء)'}
           </span>
         </div>
       </div>

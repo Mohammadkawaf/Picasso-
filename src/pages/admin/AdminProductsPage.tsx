@@ -4,7 +4,6 @@ import {
   Plus,
   Trash2,
   ImagePlus,
-  Lock,
   Search,
   Pencil,
   X,
@@ -94,8 +93,8 @@ export const AdminProductsPage: React.FC = () => {
   const [newColorImage, setNewColorImage] = useState('');
   const [newColorInitialStock, setNewColorInitialStock] = useState('5');
 
-  const isManager = role === 'manager';
-  const canEditProduct = role === 'manager' || role === 'supervisor';
+  const canManageProducts = role === 'manager' || role === 'supervisor';
+  const canEditProduct = canManageProducts;
 
   const selectedCat = useMemo(
     () => categories.find((c) => c.id === categoryId) || categories[0],
@@ -180,8 +179,8 @@ export const AdminProductsPage: React.FC = () => {
 
   const handleCreateProduct = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isManager) {
-      showToast('إضافة المنتجات محصورة بصلاحية المدير العام', 'error');
+    if (!canManageProducts) {
+      showToast('إضافة المنتجات متاحة للإدارة والمشرفين فقط', 'error');
       return;
     }
     const cat = selectedCat;
@@ -497,7 +496,7 @@ export const AdminProductsPage: React.FC = () => {
           </p>
         </div>
 
-        {isManager ? (
+        {canManageProducts && (
           <button
             type="button"
             onClick={() => setShowAddForm((prev) => !prev)}
@@ -506,16 +505,11 @@ export const AdminProductsPage: React.FC = () => {
             <Plus className="w-4 h-4" />
             <span>{showAddForm ? 'إلغاء الإضافة' : 'إضافة منتج سريع بالمصفوفة'}</span>
           </button>
-        ) : (
-          <div className="inline-flex items-center gap-2 px-4 min-h-[44px] rounded-xl bg-[#121216] border border-white/10 text-xs text-[#B5B0A6]">
-            <Lock className="w-4 h-4 text-[#D4AF37]" />
-            <span>يمكنك تعديل المنشورات والنمر — إنشاء أو حذف المنتجات للمدير العام فقط</span>
-          </div>
         )}
       </div>
 
-      {/* 30-Second Matrix Product Builder (Manager Only) */}
-      {showAddForm && isManager && (
+      {/* 30-Second Matrix Product Builder (Manager & Supervisor) */}
+      {showAddForm && canManageProducts && (
         <form
           onSubmit={handleCreateProduct}
           className="bg-[#121216] border border-[#D4AF37]/35 rounded-2xl p-5 sm:p-6 space-y-6"
@@ -1411,7 +1405,7 @@ export const AdminProductsPage: React.FC = () => {
                           <Pencil className="w-4 h-4" />
                         </button>
                       )}
-                      {isManager && (
+                      {canManageProducts && (
                         <button
                           type="button"
                           onClick={() => deleteProduct(p.id)}

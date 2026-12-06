@@ -88,16 +88,11 @@ function formatDbTimestamp(iso?: string | null): string {
 export async function ensureSupabaseSession(): Promise<string> {
   if (!supabase) throw new Error('Supabase غير مهيأ');
   const { data: sessionData } = await supabase.auth.getSession();
-  if (sessionData.session?.user?.id) {
-    return sessionData.session.user.id;
-  }
-
-  // Fallback to anonymous Supabase session so strict auth.uid() RLS stays enforced
-  const { data: anonData, error: anonError } = await supabase.auth.signInAnonymously();
-  if (anonError || !anonData.user?.id) {
+  const user = sessionData.session?.user;
+  if (!user?.id || user.is_anonymous) {
     throw new Error('يرجى تسجيل الدخول للمتابعة');
   }
-  return anonData.user.id;
+  return user.id;
 }
 
 export async function uploadDataUrlToBucket(
@@ -247,6 +242,17 @@ export async function saveCategoryInDb(payload: {
       is_active: payload.isActive,
     });
     if (error) throw new Error(error.message);
+  }
+}
+
+export async function deleteCategoryInDb(categoryId: string): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { error } = await supabase.from('categories').delete().eq('id', categoryId);
+  if (error) {
+    if (error.code === '23503') {
+      throw new Error('لا يمكن حذف تصنيف يحتوي على منتجات حالية؛ يمكنك إخفاؤه أو نقل منتجاته أولاً.');
+    }
+    throw new Error(error.message);
   }
 }
 

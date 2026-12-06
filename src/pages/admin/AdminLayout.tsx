@@ -253,7 +253,7 @@ export const AdminLayout: React.FC = () => {
               <div className="inline-flex items-center gap-2 px-3.5 min-h-[38px] rounded-xl bg-[#16161B] border border-[#D4AF37]/30 text-xs shrink-0">
                 <ShieldCheck className="w-4 h-4 text-[#D4AF37]" />
                 <span className="font-bold text-[#D4AF37]">
-                  {role === 'manager' ? 'مدير عام — صلاحيات كاملة' : 'مشرف — صلاحيات محدودة'}
+                  {role === 'manager' ? 'مدير عام — صلاحيات كاملة' : 'مشرف — إدارة المنشورات والطلبات والعملاء'}
                 </span>
               </div>
             ) : (

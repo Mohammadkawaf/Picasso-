@@ -25,8 +25,8 @@ export const RegisterPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!fullName.trim() || !phone.trim() || !password || !confirmPassword) {
-      setError('يرجى تعبئة الاسم ورقم الهاتف وكلمة المرور.');
+    if (!fullName.trim() || !phone.trim() || !email.trim() || !password || !confirmPassword) {
+      setError('يرجى تعبئة الاسم ورقم الهاتف والبريد الإلكتروني وكلمة المرور.');
       showToast('يرجى إكمال الحقول الإلزامية', 'error');
       return;
     }
@@ -38,8 +38,8 @@ export const RegisterPage: React.FC = () => {
       return;
     }
 
-    if (email.trim() && !isEmailIdentifier(email.trim())) {
-      setError('البريد الإلكتروني المدخل غير صالح.');
+    if (!isEmailIdentifier(email.trim())) {
+      setError('يرجى إدخال بريد إلكتروني صحيح.');
       showToast('يرجى التحقق من صيغة البريد الإلكتروني', 'error');
       return;
     }
@@ -65,7 +65,7 @@ export const RegisterPage: React.FC = () => {
     const result = await registerWithPassword({
       fullName: fullName.trim(),
       phone: phone.trim(),
-      email: email.trim() || undefined,
+      email: email.trim(),
       preferredSize: preferredSize || undefined,
       password,
     });
@@ -89,8 +89,8 @@ export const RegisterPage: React.FC = () => {
           <h1 className="text-xl font-bold text-[#FAF8F5] pt-2">إنشاء حساب جديد</h1>
           <p className="text-xs text-[#B5B0A6]">
             {redirectTarget
-              ? 'سجّلي خلال ثوانٍ برقم هاتفكِ للعودة مباشرة إلى إتمام طلبكِ أو حجزكِ.'
-              : 'انضمي إلى بيكاسو برقم هاتفكِ للاستفادة من الحجز المجاني وتتبع طلباتكِ بسهولة.'}
+              ? 'سجّلي حسابكِ بالهاتف والبريد الإلكتروني للعودة مباشرة إلى إتمام طلبكِ أو حجزكِ.'
+              : 'انضمي إلى بيكاسو بالهاتف والبريد الإلكتروني للاستفادة من الحجز المجاني وتتبع طلباتكِ بسهولة.'}
           </p>
         </div>
 
@@ -137,15 +137,16 @@ export const RegisterPage: React.FC = () => {
 
           <div className="space-y-1.5">
             <label htmlFor="reg-email" className="block text-xs font-medium text-[#B5B0A6]">
-              البريد الإلكتروني (اختياري)
+              البريد الإلكتروني *
             </label>
             <input
               id="reg-email"
               type="email"
               dir="ltr"
+              required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="name@example.com — لاستلام إشعارات واستعادة كلمة المرور"
+              placeholder="name@example.com — مطلوب لاستلام الإشعارات واستعادة كلمة المرور"
               className="w-full h-11 px-3.5 rounded-xl bg-[#19191F] border border-white/10 text-sm text-[#FAF8F5] text-right focus:outline-none focus:border-[#D4AF37]"
             />
           </div>

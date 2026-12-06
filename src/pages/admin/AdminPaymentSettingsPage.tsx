@@ -69,6 +69,20 @@ export const AdminPaymentSettingsPage: React.FC = () => {
 
   const isManager = role === 'manager';
 
+  if (!isManager) {
+    return (
+      <div className="bg-[#121216] border border-white/[0.08] rounded-2xl p-8 text-center space-y-3 max-w-lg mx-auto my-8">
+        <Lock className="w-8 h-8 text-[#D4AF37] mx-auto" />
+        <h2 className="text-base font-bold text-[#FAF8F5]">
+          إعدادات المتجر وشام كاش للمدير العام فقط
+        </h2>
+        <p className="text-xs text-[#B5B0A6]">
+          إعدادات المنصة العامة وبيانات الدفع وعنوان الاستلام محصورة بحساب المدير العام، بينما يمكنك إدارة المنشورات والطلبات والرد ومراجعة العملاء.
+        </p>
+      </div>
+    );
+  }
+
   const handleSaveStoreSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isManager) {

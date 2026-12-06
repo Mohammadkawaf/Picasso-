@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { Plus, Minus, Lock, ChevronDown, ChevronUp, Save, Palette, History } from 'lucide-react';
+import { Plus, Minus, ChevronDown, ChevronUp, Save, Palette, History } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { AdminRole, InventoryMovementType } from '../../types';
 import { SHOE_SIZES } from '../../data/categories';
@@ -26,7 +26,7 @@ export const AdminInventoryPage: React.FC = () => {
     addProductColor,
     showToast,
   } = useStore();
-  const isManager = role === 'manager';
+  const canManageInventory = role === 'manager' || role === 'supervisor';
 
   const [activeTab, setActiveTab] = useState<'variants' | 'ledger'>('variants');
   const [expandedProductId, setExpandedProductId] = useState<string | null>(null);
@@ -38,12 +38,12 @@ export const AdminInventoryPage: React.FC = () => {
   const [newColorStock, setNewColorStock] = useState('5');
 
   const adjustStock = (productId: string, delta: number) => {
-    if (!isManager) return;
+    if (!canManageInventory) return;
     void adjustProductStock(productId, delta);
   };
 
   const handleSaveVariant = async (variantId: string, currentStock: number) => {
-    if (!isManager) return;
+    if (!canManageInventory) return;
     const draftStr = variantDrafts[variantId];
     const parsed = draftStr !== undefined ? Number(draftStr) : currentStock;
     if (Number.isNaN(parsed) || parsed < 0) {
@@ -54,7 +54,7 @@ export const AdminInventoryPage: React.FC = () => {
   };
 
   const handleQuickAddColor = async (productId: string) => {
-    if (!isManager) return;
+    if (!canManageInventory) return;
     if (!newColorName.trim()) {
       showToast('يرجى إدخال اسم اللون الجديد', 'error');
       return;
@@ -107,13 +107,6 @@ export const AdminInventoryPage: React.FC = () => {
               <span>دفتر حركات المخزون ({inventoryMovements.length})</span>
             </button>
           </div>
-
-          {!isManager && (
-            <div className="inline-flex items-center gap-2 px-4 min-h-[40px] rounded-xl bg-[#121216] border border-white/10 text-xs text-[#B5B0A6]">
-              <Lock className="w-4 h-4 text-[#D4AF37]" />
-              <span>تعديل الكميات للمدير العام فقط</span>
-            </div>
-          )}
         </div>
       </div>
 
@@ -203,7 +196,7 @@ export const AdminInventoryPage: React.FC = () => {
                     <th className="py-3.5 px-4 font-semibold">الألوان المتاحة</th>
                     <th className="py-3.5 px-4 font-semibold">المقاسات</th>
                     <th className="py-3.5 px-4 font-semibold">
-                      {isManager ? 'تعديل سريع' : 'الكمية المتوفرة'}
+                      {canManageInventory ? 'تعديل سريع' : 'الكمية المتوفرة'}
                     </th>
                     <th className="py-3.5 px-4 font-semibold">التفاصيل</th>
                   </tr>
@@ -241,7 +234,7 @@ export const AdminInventoryPage: React.FC = () => {
                               : 'مقاس قياسي (بدون أرقام)'}
                           </td>
                           <td className="py-3.5 px-4">
-                            {isManager ? (
+                            {canManageInventory ? (
                               <div className="inline-flex items-center gap-2 bg-[#19191F] border border-white/10 rounded-xl p-1">
                                 <button
                                   type="button"
@@ -333,7 +326,7 @@ export const AdminInventoryPage: React.FC = () => {
                                           </p>
                                         </div>
 
-                                        {isManager ? (
+                                        {canManageInventory ? (
                                           <div className="flex items-center gap-1.5 shrink-0">
                                             <input
                                               type="number"
@@ -372,7 +365,7 @@ export const AdminInventoryPage: React.FC = () => {
                               )}
 
                               {/* Quick Add Color inside Inventory */}
-                              {isManager && (
+                              {canManageInventory && (
                                 <div className="pt-3 border-t border-white/[0.06] flex flex-wrap items-center gap-2.5">
                                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#B5B0A6]">
                                     <Palette className="w-3.5 h-3.5 text-[#D4AF37]" />
