@@ -79,6 +79,7 @@ import {
   resolveLoginEmailInDb,
   reviewTransferProofInDb,
   saveCategoryInDb,
+  saveProductVariantsInDb,
   submitStockAlertInDb,
   submitTransferProofInDb,
   toggleFavoriteInDb,
@@ -184,6 +185,10 @@ interface StoreContextValue {
   updateProduct: (product: Product) => Promise<void> | void;
   adjustProductStock: (productId: string, delta: number) => Promise<void> | void;
   updateVariantStock: (variantId: string, stockQuantity: number) => Promise<void> | void;
+  saveProductVariants: (
+    productId: string,
+    entries: Array<{ colorId: string; sizeLabel?: string; stockQuantity: number }>
+  ) => Promise<boolean>;
   addProductColor: (payload: {
     productId: string;
     colorName: string;
@@ -1353,6 +1358,83 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     showToast('تم تحديث مخزون المقاس/اللون بنجاح', 'success');
   };
 
+  const saveProductVariants = async (
+    productId: string,
+    entries: Array<{ colorId: string; sizeLabel?: string; stockQuantity: number }>
+  ): Promise<boolean> => {
+    if (isSupabaseEnabled) {
+      try {
+        await saveProductVariantsInDb(productId, entries);
+        await hydrateFromSupabase();
+        showToast('تم حفظ تعديلات النمر والكميات بنجاح', 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر حفظ النمر والكميات', 'error');
+        return false;
+      }
+    }
+
+    setProducts((prev) =>
+      prev.map((p) => {
+        if (p.id !== productId) return p;
+        const nextVariants = [...(p.variants || [])];
+        for (const entry of entries) {
+          const cleanSize = entry.sizeLabel?.trim() || null;
+          const color = p.colors.find((c) => c.id === entry.colorId);
+          if (!color) continue;
+          const existingIdx = nextVariants.findIndex(
+            (v) => v.colorId === entry.colorId && (cleanSize ? v.sizeLabel === cleanSize : !v.sizeLabel)
+          );
+          if (existingIdx >= 0) {
+            const existing = nextVariants[existingIdx];
+            const safeQty = Math.max(existing.reservedQuantity, Math.max(0, entry.stockQuantity));
+            nextVariants[existingIdx] = {
+              ...existing,
+              stockQuantity: safeQty,
+              availableQuantity: Math.max(0, safeQty - existing.reservedQuantity),
+            };
+          } else {
+            const safeQty = Math.max(0, entry.stockQuantity);
+            nextVariants.push({
+              id: `var-${productId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              productId,
+              colorId: color.id,
+              colorName: color.name,
+              colorHex: color.hex,
+              sizeId: cleanSize ? `sz-${cleanSize}` : null,
+              sizeLabel: cleanSize,
+              stockQuantity: safeQty,
+              reservedQuantity: 0,
+              availableQuantity: safeQty,
+            });
+          }
+        }
+        const sizeSet = new Set<string>(p.sizes || []);
+        nextVariants.forEach((v) => {
+          if (v.sizeLabel) sizeSet.add(v.sizeLabel);
+        });
+        const sortedSizes = Array.from(sizeSet).sort(
+          (a, b) => Number(a) - Number(b) || a.localeCompare(b)
+        );
+        const nextSizeStock: Record<string, number> = {};
+        sortedSizes.forEach((sz) => {
+          nextSizeStock[sz] = nextVariants
+            .filter((v) => v.sizeLabel === sz)
+            .reduce((sum, v) => sum + v.availableQuantity, 0);
+        });
+        return {
+          ...p,
+          sizes: sortedSizes.length > 0 ? sortedSizes : undefined,
+          sizeStock: sortedSizes.length > 0 ? nextSizeStock : undefined,
+          variants: nextVariants,
+          stock: nextVariants.reduce((sum, v) => sum + v.availableQuantity, 0),
+        };
+      })
+    );
+    showToast('تم حفظ تعديلات النمر والكميات بنجاح', 'success');
+    return true;
+  };
+
   const addProductColor = async (payload: {
     productId: string;
     colorName: string;
@@ -1913,6 +1995,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         updateProduct,
         adjustProductStock,
         updateVariantStock,
+        saveProductVariants,
         addProductColor,
         addProductImage,
         deleteProductImage,

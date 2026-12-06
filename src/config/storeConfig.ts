@@ -87,13 +87,70 @@ export function isProductVariantAvailable(
   if (!isProductSizeAvailable(product, size)) return false;
   if (!product.variants || product.variants.length === 0 || !colorId) return true;
 
+  if (size) {
+    const exactSized = product.variants.filter(
+      (v) => v.colorId === colorId && v.sizeLabel === size
+    );
+    if (exactSized.length > 0) {
+      return exactSized.some((v) => v.availableQuantity > 0);
+    }
+    const productUsesSizes = product.variants.some((v) => Boolean(v.sizeLabel));
+    if (productUsesSizes) {
+      return false;
+    }
+  }
+
   const matching = product.variants.filter(
-    (v) => v.colorId === colorId && (size ? v.sizeLabel === size : !v.sizeId)
+    (v) => v.colorId === colorId && !v.sizeLabel
   );
   if (matching.length === 0) {
     return product.variants.some((v) => v.colorId === colorId && v.availableQuantity > 0);
   }
   return matching.some((v) => v.availableQuantity > 0);
+}
+
+/**
+ * Returns sorted sizes available specifically for a chosen color.
+ */
+export function getAvailableSizesForColor(product: Product, colorId?: string | null): string[] {
+  const allSizes = product.sizes || [];
+  if (allSizes.length === 0 && (!product.variants || product.variants.length === 0)) {
+    return [];
+  }
+
+  if (product.variants && product.variants.length > 0 && colorId) {
+    const sizedVariants = product.variants.filter(
+      (v) => v.colorId === colorId && Boolean(v.sizeLabel) && v.availableQuantity > 0
+    );
+    const uniqueSizes = Array.from(new Set(sizedVariants.map((v) => v.sizeLabel as string)));
+    return uniqueSizes.sort((a, b) => Number(a) - Number(b) || a.localeCompare(b));
+  }
+
+  return allSizes.filter((s) => isProductSizeAvailable(product, s));
+}
+
+/**
+ * Returns total available stock for a specific color (and optional size).
+ */
+export function getColorAvailableStock(
+  product: Product,
+  colorId?: string | null,
+  size?: string
+): number {
+  if (!product.variants || product.variants.length === 0 || !colorId) {
+    if (size && product.sizeStock) {
+      return Math.max(0, product.sizeStock[size] ?? 0);
+    }
+    return product.stock;
+  }
+
+  const byColor = product.variants.filter((v) => v.colorId === colorId);
+  if (size) {
+    return byColor
+      .filter((v) => v.sizeLabel === size)
+      .reduce((sum, v) => sum + Math.max(0, v.availableQuantity), 0);
+  }
+  return byColor.reduce((sum, v) => sum + Math.max(0, v.availableQuantity), 0);
 }
 
 /**

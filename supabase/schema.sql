@@ -1282,10 +1282,11 @@ SET search_path = public
 AS $$
 DECLARE
   v_uid uuid := auth.uid();
+  v_role public.admin_role_enum := public.current_staff_role();
   v_product public.products;
 BEGIN
-  IF NOT public.is_manager() THEN
-    RAISE EXCEPTION 'Manager permission required';
+  IF v_role IS NULL OR v_uid IS NULL THEN
+    RAISE EXCEPTION 'Staff permission required';
   END IF;
 
   UPDATE public.products
@@ -1312,7 +1313,7 @@ BEGIN
   END IF;
 
   INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, new_data)
-  VALUES (v_uid, 'manager', 'update_product', 'product', v_product.id::text, jsonb_build_object('name', v_product.name, 'price', v_product.price));
+  VALUES (v_uid, v_role, 'update_product', 'product', v_product.id::text, jsonb_build_object('name', v_product.name, 'price', v_product.price));
 
   RETURN v_product;
 END;
@@ -1444,13 +1445,14 @@ SET search_path = public
 AS $$
 DECLARE
   v_uid uuid := auth.uid();
+  v_role public.admin_role_enum := public.current_staff_role();
   v_old_stock integer;
   v_new_stock integer;
   v_variant public.product_variants;
   v_meta record;
 BEGIN
-  IF NOT public.is_manager() THEN
-    RAISE EXCEPTION 'Manager permission required';
+  IF v_role IS NULL OR v_uid IS NULL THEN
+    RAISE EXCEPTION 'Staff permission required';
   END IF;
 
   SELECT pv.stock_quantity, p.name AS product_name, p.price, pc.name AS color_name, ps.size_label
@@ -1493,11 +1495,156 @@ BEGIN
   END IF;
 
   INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, new_data)
-  VALUES (v_uid, 'manager', 'update_variant_stock', 'product_variant', v_variant.id::text, jsonb_build_object('stock_quantity', v_variant.stock_quantity));
+  VALUES (v_uid, v_role, 'update_variant_stock', 'product_variant', v_variant.id::text, jsonb_build_object('stock_quantity', v_variant.stock_quantity));
 
   RETURN v_variant;
 END;
 $$;
+
+-- حفظ وتعديل مصفوفة النمر والكميات لكل لون دفعة واحدة داخل صفحة تعديل المنتج
+CREATE OR REPLACE FUNCTION public.admin_save_product_variants(
+  p_product_id uuid,
+  p_entries jsonb DEFAULT '[]'::jsonb
+)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_role public.admin_role_enum := public.current_staff_role();
+  v_product public.products;
+  v_entry jsonb;
+  v_color_id uuid;
+  v_color_name text;
+  v_clean_size text;
+  v_size_id uuid;
+  v_qty integer;
+  v_sort integer;
+  v_existing public.product_variants;
+  v_updated public.product_variants;
+  v_count integer := 0;
+BEGIN
+  IF v_role IS NULL OR v_uid IS NULL THEN
+    RAISE EXCEPTION 'Staff permission required';
+  END IF;
+
+  SELECT * INTO v_product FROM public.products WHERE id = p_product_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Product not found';
+  END IF;
+
+  FOR v_entry IN SELECT * FROM jsonb_array_elements(COALESCE(p_entries, '[]'::jsonb))
+  LOOP
+    v_color_id := NULLIF(trim(COALESCE(v_entry->>'color_id', '')), '')::uuid;
+    IF v_color_id IS NULL THEN
+      CONTINUE;
+    END IF;
+
+    SELECT name INTO v_color_name
+    FROM public.product_colors
+    WHERE id = v_color_id AND product_id = p_product_id;
+    IF NOT FOUND THEN
+      CONTINUE;
+    END IF;
+
+    v_clean_size := NULLIF(trim(COALESCE(v_entry->>'size_label', '')), '');
+    v_qty := GREATEST(0, COALESCE((v_entry->>'stock_quantity')::integer, 0));
+
+    IF v_clean_size IS NOT NULL THEN
+      v_sort := CASE
+        WHEN v_clean_size ~ '^\d+$' THEN v_clean_size::integer
+        ELSE 100
+      END;
+      INSERT INTO public.product_sizes (product_id, size_label, sort_order)
+      VALUES (p_product_id, v_clean_size, v_sort)
+      ON CONFLICT (product_id, size_label) DO NOTHING;
+
+      SELECT id INTO v_size_id
+      FROM public.product_sizes
+      WHERE product_id = p_product_id AND size_label = v_clean_size
+      LIMIT 1;
+    ELSE
+      v_size_id := NULL;
+    END IF;
+
+    SELECT * INTO v_existing
+    FROM public.product_variants
+    WHERE product_id = p_product_id
+      AND color_id = v_color_id
+      AND COALESCE(size_id, '00000000-0000-0000-0000-000000000000'::uuid) = COALESCE(v_size_id, '00000000-0000-0000-0000-000000000000'::uuid)
+    FOR UPDATE;
+
+    IF FOUND THEN
+      UPDATE public.product_variants
+      SET
+        stock_quantity = GREATEST(reserved_quantity, v_qty),
+        is_active = true
+      WHERE id = v_existing.id
+      RETURNING * INTO v_updated;
+
+      IF v_updated.stock_quantity <> v_existing.stock_quantity THEN
+        INSERT INTO public.inventory_movements (
+          product_id, variant_id, actor_user_id, movement_type, quantity_delta,
+          unit_price_syp, product_name_snapshot, variant_label_snapshot, note
+        )
+        VALUES (
+          p_product_id,
+          v_updated.id,
+          v_uid,
+          CASE WHEN v_updated.stock_quantity > v_existing.stock_quantity THEN 'restock' ELSE 'adjustment' END,
+          v_updated.stock_quantity - v_existing.stock_quantity,
+          v_product.price,
+          v_product.name,
+          trim(v_color_name || COALESCE(' · ' || v_clean_size, '')),
+          'تعديل النمر والمخزون من صفحة المنتج (' || v_existing.stock_quantity::text || ' → ' || v_updated.stock_quantity::text || ')'
+        );
+      END IF;
+    ELSE
+      INSERT INTO public.product_variants (
+        product_id, color_id, size_id, sku_variant, stock_quantity, is_active
+      )
+      VALUES (
+        p_product_id,
+        v_color_id,
+        v_size_id,
+        v_product.sku || '-' || substr(v_color_id::text, 1, 4) || COALESCE('-' || v_clean_size, '-STD') || '-' || substr(gen_random_uuid()::text, 1, 4),
+        v_qty,
+        true
+      )
+      RETURNING * INTO v_updated;
+
+      IF v_updated.stock_quantity > 0 THEN
+        INSERT INTO public.inventory_movements (
+          product_id, variant_id, actor_user_id, movement_type, quantity_delta,
+          unit_price_syp, product_name_snapshot, variant_label_snapshot, note
+        )
+        VALUES (
+          p_product_id,
+          v_updated.id,
+          v_uid,
+          'restock',
+          v_updated.stock_quantity,
+          v_product.price,
+          v_product.name,
+          trim(v_color_name || COALESCE(' · ' || v_clean_size, '')),
+          'إضافة مقاس/كمية جديدة من صفحة تعديل المنتج'
+        );
+      END IF;
+    END IF;
+
+    v_count := v_count + 1;
+  END LOOP;
+
+  INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, new_data)
+  VALUES (v_uid, v_role, 'save_product_variants', 'product', p_product_id::text, jsonb_build_object('updated_variants', v_count));
+
+  RETURN v_count;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.admin_save_product_variants(uuid, jsonb) TO authenticated;
 
 -- إضافة لون جديد لمنتج قائم مع ربط صورته وتوليد متغيرات المقاسات
 CREATE OR REPLACE FUNCTION public.admin_add_product_color(
@@ -1515,14 +1662,15 @@ SET search_path = public
 AS $$
 DECLARE
   v_uid uuid := auth.uid();
+  v_role public.admin_role_enum := public.current_staff_role();
   v_product public.products;
   v_color public.product_colors;
   v_size record;
   v_has_sizes boolean := false;
   v_safe_stock integer := GREATEST(0, COALESCE(p_initial_stock, 0));
 BEGIN
-  IF NOT public.is_manager() THEN
-    RAISE EXCEPTION 'Manager permission required';
+  IF v_role IS NULL OR v_uid IS NULL THEN
+    RAISE EXCEPTION 'Staff permission required';
   END IF;
 
   SELECT * INTO v_product FROM public.products WHERE id = p_product_id;
@@ -1577,7 +1725,7 @@ BEGIN
   END IF;
 
   INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, new_data)
-  VALUES (v_uid, 'manager', 'add_product_color', 'product', p_product_id::text, jsonb_build_object('color', v_color.name, 'hex', v_color.hex));
+  VALUES (v_uid, v_role, 'add_product_color', 'product', p_product_id::text, jsonb_build_object('color', v_color.name, 'hex', v_color.hex));
 
   RETURN v_color;
 END;
@@ -1599,8 +1747,8 @@ AS $$
 DECLARE
   v_img public.product_images;
 BEGIN
-  IF NOT public.is_manager() THEN
-    RAISE EXCEPTION 'Manager permission required';
+  IF NOT public.is_active_staff() THEN
+    RAISE EXCEPTION 'Staff permission required';
   END IF;
 
   IF p_is_primary THEN
@@ -1633,8 +1781,8 @@ DECLARE
   v_img public.product_images;
   v_count integer;
 BEGIN
-  IF NOT public.is_manager() THEN
-    RAISE EXCEPTION 'Manager permission required';
+  IF NOT public.is_active_staff() THEN
+    RAISE EXCEPTION 'Staff permission required';
   END IF;
 
   SELECT * INTO v_img FROM public.product_images WHERE id = p_image_id;
@@ -2097,6 +2245,10 @@ DROP POLICY IF EXISTS "products_manager_write" ON public.products;
 CREATE POLICY "products_manager_write" ON public.products
   FOR ALL USING (public.is_manager()) WITH CHECK (public.is_manager());
 
+DROP POLICY IF EXISTS "products_staff_update" ON public.products;
+CREATE POLICY "products_staff_update" ON public.products
+  FOR UPDATE USING (public.is_active_staff()) WITH CHECK (public.is_active_staff());
+
 DROP POLICY IF EXISTS "product_images_public_read" ON public.product_images;
 CREATE POLICY "product_images_public_read" ON public.product_images
   FOR SELECT USING (true);
@@ -2229,8 +2381,14 @@ CREATE POLICY "product_images_public_view" ON storage.objects
 
 DROP POLICY IF EXISTS "product_images_manager_manage" ON storage.objects;
 CREATE POLICY "product_images_manager_manage" ON storage.objects
-  FOR ALL USING (bucket_id IN ('product-images', 'store-assets') AND public.is_manager())
-  WITH CHECK (bucket_id IN ('product-images', 'store-assets') AND public.is_manager());
+  FOR ALL USING (
+    (bucket_id = 'product-images' AND public.is_active_staff())
+    OR (bucket_id = 'store-assets' AND public.is_manager())
+  )
+  WITH CHECK (
+    (bucket_id = 'product-images' AND public.is_active_staff())
+    OR (bucket_id = 'store-assets' AND public.is_manager())
+  );
 
 DROP POLICY IF EXISTS "transfer_receipts_owner_upload" ON storage.objects;
 CREATE POLICY "transfer_receipts_owner_upload" ON storage.objects
@@ -2291,3 +2449,5 @@ BEGIN
     END;
   END LOOP;
 END $$;
+
+NOTIFY pgrst, 'reload schema';

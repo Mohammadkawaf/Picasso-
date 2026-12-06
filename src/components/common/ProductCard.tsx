@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Heart, ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Heart, ArrowLeft, ChevronLeft, ChevronRight, Pencil } from 'lucide-react';
 import { Product } from '../../types';
 import { calculateDiscountPercent, formatSYP } from '../../utils/currency';
 import { isProductSizeAvailable } from '../../config/storeConfig';
@@ -12,7 +12,7 @@ interface ProductCardProps {
 }
 
 export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
-  const { user, isFavorite, toggleFavorite } = useStore();
+  const { user, canAccessAdmin, isFavorite, toggleFavorite } = useStore();
   const fav = isFavorite(product.id);
   const discount = calculateDiscountPercent(product.price, product.oldPrice);
 
@@ -57,7 +57,20 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
           />
         </Link>
 
-        {/* Favorite Toggle Button - >=44px touch target */}
+        {/* Edit Post Button - strictly visible to Manager & Supervisors */}
+        {canAccessAdmin && (
+          <Link
+            to={`/admin/products?edit=${encodeURIComponent(product.id)}`}
+            onClick={(e) => e.stopPropagation()}
+            aria-label={`تعديل منشور ${product.name}`}
+            title="تعديل المنشور"
+            className="absolute top-2.5 right-2.5 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-[#0A0A0C]/85 backdrop-blur-sm border border-[#D4AF37]/45 text-[#D4AF37] transition-colors hover:bg-[#D4AF37] hover:text-[#0A0A0C] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37]"
+          >
+            <Pencil className="w-4 h-4" />
+          </Link>
+        )}
+
+        {/* Favorite Toggle Button - >=40px touch target */}
         <button
           type="button"
           onClick={(e) => {

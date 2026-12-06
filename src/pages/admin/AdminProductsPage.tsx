@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { useOutletContext } from 'react-router-dom';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useOutletContext, useSearchParams } from 'react-router-dom';
 import {
   Plus,
   Trash2,
@@ -11,6 +11,8 @@ import {
   Palette,
   Images,
   Grid3X3,
+  Ruler,
+  Save,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { AdminRole, Product } from '../../types';
@@ -30,11 +32,13 @@ const COLOR_PRESETS = [
 
 export const AdminProductsPage: React.FC = () => {
   const { role } = useOutletContext<{ role: AdminRole }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const {
     products,
     categories,
     createProductMatrix,
     updateProduct,
+    saveProductVariants,
     deleteProduct,
     addProductColor,
     addProductImage,
@@ -63,7 +67,7 @@ export const AdminProductsPage: React.FC = () => {
   const [bulkQty, setBulkQty] = useState('5');
   const [matrixQuantities, setMatrixQuantities] = useState<Record<string, number>>({});
 
-  // Edit Product State (Manager only)
+  // Edit Product State (Manager + Supervisor)
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [editName, setEditName] = useState('');
   const [editCategoryId, setEditCategoryId] = useState('');
@@ -72,6 +76,13 @@ export const AdminProductsPage: React.FC = () => {
   const [editMaterial, setEditMaterial] = useState('');
   const [editDescription, setEditDescription] = useState('');
   const [editImage, setEditImage] = useState('');
+
+  // Edit Existing Sizes & Stock Matrix State
+  const [editSizesList, setEditSizesList] = useState<string[]>([]);
+  const [editMatrixQuantities, setEditMatrixQuantities] = useState<Record<string, number>>({});
+  const [customEditSize, setCustomEditSize] = useState('');
+  const [editBulkQty, setEditBulkQty] = useState('5');
+  const [isSavingVariants, setIsSavingVariants] = useState(false);
 
   // Extra gallery image + new color inside Edit view
   const [extraImageUrl, setExtraImageUrl] = useState('');
@@ -84,6 +95,7 @@ export const AdminProductsPage: React.FC = () => {
   const [newColorInitialStock, setNewColorInitialStock] = useState('5');
 
   const isManager = role === 'manager';
+  const canEditProduct = role === 'manager' || role === 'supervisor';
 
   const selectedCat = useMemo(
     () => categories.find((c) => c.id === categoryId) || categories[0],
@@ -244,27 +256,172 @@ export const AdminProductsPage: React.FC = () => {
     }
   };
 
-  const startEditProduct = (product: Product) => {
-    setEditingProduct(product);
-    setEditName(product.name);
-    setEditCategoryId(product.categoryId);
-    setEditPrice(String(product.price));
-    setEditOldPrice(product.oldPrice ? String(product.oldPrice) : '');
-    setEditMaterial(product.material || '');
-    setEditDescription(product.description);
-    setEditImage(product.images[0] || '');
-    setExtraImageUrl('');
-    setExtraImageColorId('');
-    setExtraImagePrimary(false);
-    setNewColorName('');
-    setNewColorHex('#D4AF37');
-    setNewColorImage('');
-    setNewColorInitialStock('5');
+  const getEditVariantKey = (colorId: string, sizeLabel?: string) =>
+    `${colorId}::${sizeLabel || 'std'}`;
+
+  const hydrateEditMatrixFromProduct = useCallback((product: Product) => {
+    const sizeSet = new Set<string>(product.sizes || []);
+    (product.variants || []).forEach((v) => {
+      if (v.sizeLabel) sizeSet.add(v.sizeLabel);
+    });
+    const sortedSizes = Array.from(sizeSet).sort(
+      (a, b) => Number(a) - Number(b) || a.localeCompare(b)
+    );
+    const nextMap: Record<string, number> = {};
+    (product.variants || []).forEach((v) => {
+      nextMap[getEditVariantKey(v.colorId, v.sizeLabel || undefined)] = v.stockQuantity;
+    });
+    setEditSizesList(sortedSizes);
+    setEditMatrixQuantities(nextMap);
+  }, []);
+
+  const startEditProduct = useCallback(
+    (product: Product) => {
+      setEditingProduct(product);
+      setEditName(product.name);
+      setEditCategoryId(product.categoryId);
+      setEditPrice(String(product.price));
+      setEditOldPrice(product.oldPrice ? String(product.oldPrice) : '');
+      setEditMaterial(product.material || '');
+      setEditDescription(product.description);
+      setEditImage(product.images[0] || '');
+      setExtraImageUrl('');
+      setExtraImageColorId('');
+      setExtraImagePrimary(false);
+      setNewColorName('');
+      setNewColorHex('#D4AF37');
+      setNewColorImage('');
+      setNewColorInitialStock('5');
+      setCustomEditSize('');
+      hydrateEditMatrixFromProduct(product);
+    },
+    [hydrateEditMatrixFromProduct]
+  );
+
+  const closeEditPanel = () => {
+    setEditingProduct(null);
+    if (searchParams.has('edit')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('edit');
+      setSearchParams(next, { replace: true });
+    }
+  };
+
+  useEffect(() => {
+    const editId = searchParams.get('edit');
+    if (!editId || !canEditProduct) return;
+    if (editingProduct?.id === editId) return;
+    const target = products.find((p) => p.id === editId);
+    if (target) {
+      startEditProduct(target);
+    }
+  }, [searchParams, products, canEditProduct, editingProduct?.id, startEditProduct]);
+
+  // Keep newly added colors' variant quantities synced when liveEditingProduct refreshes
+  useEffect(() => {
+    if (!liveEditingProduct) return;
+    setEditMatrixQuantities((prev) => {
+      const next = { ...prev };
+      (liveEditingProduct.variants || []).forEach((v) => {
+        const key = getEditVariantKey(v.colorId, v.sizeLabel || undefined);
+        if (next[key] === undefined) {
+          next[key] = v.stockQuantity;
+        }
+      });
+      return next;
+    });
+  }, [liveEditingProduct]);
+
+  const handleToggleEditSize = (sz: string) => {
+    const clean = sz.trim();
+    if (!clean) return;
+    if (editSizesList.includes(clean)) {
+      if (editSizesList.length <= 1) {
+        showToast('يجب الإبقاء على نمرة واحدة على الأقل للأحذية', 'info');
+        return;
+      }
+      setEditSizesList((prev) => prev.filter((item) => item !== clean));
+    } else {
+      setEditSizesList((prev) =>
+        [...prev, clean].sort((a, b) => Number(a) - Number(b) || a.localeCompare(b))
+      );
+    }
+  };
+
+  const handleAddCustomEditSize = () => {
+    const clean = customEditSize.trim();
+    if (!clean) return;
+    if (!editSizesList.includes(clean)) {
+      setEditSizesList((prev) =>
+        [...prev, clean].sort((a, b) => Number(a) - Number(b) || a.localeCompare(b))
+      );
+    }
+    setCustomEditSize('');
+  };
+
+  const handleFillEditMatrix = () => {
+    if (!liveEditingProduct) return;
+    const val = Math.max(0, Math.floor(Number(editBulkQty) || 0));
+    const next: Record<string, number> = { ...editMatrixQuantities };
+    liveEditingProduct.colors.forEach((col) => {
+      if (editSizesList.length > 0) {
+        editSizesList.forEach((sz) => {
+          const existing = liveEditingProduct.variants?.find(
+            (v) => v.colorId === col.id && v.sizeLabel === sz
+          );
+          const minAllowed = existing?.reservedQuantity || 0;
+          next[getEditVariantKey(col.id, sz)] = Math.max(minAllowed, val);
+        });
+      } else {
+        const existing = liveEditingProduct.variants?.find(
+          (v) => v.colorId === col.id && !v.sizeLabel
+        );
+        const minAllowed = existing?.reservedQuantity || 0;
+        next[getEditVariantKey(col.id)] = Math.max(minAllowed, val);
+      }
+    });
+    setEditMatrixQuantities(next);
+    showToast(`تمت تعبئة خانات المخزون بـ ${val}`, 'success');
+  };
+
+  const handleSaveVariantsMatrix = async () => {
+    if (!canEditProduct || !liveEditingProduct) return;
+    const entries: Array<{ colorId: string; sizeLabel?: string; stockQuantity: number }> = [];
+    const existingSizes = new Set<string>(liveEditingProduct.sizes || []);
+    (liveEditingProduct.variants || []).forEach((v) => {
+      if (v.sizeLabel) existingSizes.add(v.sizeLabel);
+    });
+
+    liveEditingProduct.colors.forEach((col) => {
+      if (editSizesList.length > 0) {
+        editSizesList.forEach((sz) => {
+          const key = getEditVariantKey(col.id, sz);
+          const qty = Math.max(0, Math.floor(Number(editMatrixQuantities[key] ?? 0)));
+          entries.push({ colorId: col.id, sizeLabel: sz, stockQuantity: qty });
+        });
+        existingSizes.forEach((oldSz) => {
+          if (!editSizesList.includes(oldSz)) {
+            entries.push({ colorId: col.id, sizeLabel: oldSz, stockQuantity: 0 });
+          }
+        });
+      } else {
+        const key = getEditVariantKey(col.id);
+        const qty = Math.max(0, Math.floor(Number(editMatrixQuantities[key] ?? 0)));
+        entries.push({ colorId: col.id, stockQuantity: qty });
+      }
+    });
+
+    setIsSavingVariants(true);
+    try {
+      await saveProductVariants(liveEditingProduct.id, entries);
+    } finally {
+      setIsSavingVariants(false);
+    }
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isManager || !liveEditingProduct) return;
+    if (!canEditProduct || !liveEditingProduct) return;
     const numericPrice = Number(editPrice);
     if (!editName.trim() || !numericPrice || numericPrice <= 0) {
       showToast('يرجى إدخال اسم المنتج وسعر صحيح بالليرة السورية', 'error');
@@ -291,11 +448,11 @@ export const AdminProductsPage: React.FC = () => {
       description: editDescription.trim() || liveEditingProduct.description,
       images: updatedImages,
     });
-    setEditingProduct(null);
+    closeEditPanel();
   };
 
   const handleAddExtraImage = async () => {
-    if (!isManager || !liveEditingProduct) return;
+    if (!canEditProduct || !liveEditingProduct) return;
     if (!extraImageUrl) {
       showToast('يرجى اختيار صورة لإضافتها إلى المعرض', 'error');
       return;
@@ -312,7 +469,7 @@ export const AdminProductsPage: React.FC = () => {
   };
 
   const handleAddColor = async () => {
-    if (!isManager || !liveEditingProduct) return;
+    if (!canEditProduct || !liveEditingProduct) return;
     if (!newColorName.trim()) {
       showToast('يرجى إدخال اسم اللون الجديد', 'error');
       return;
@@ -336,7 +493,7 @@ export const AdminProductsPage: React.FC = () => {
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-[#FAF8F5]">إدارة المنتجات</h1>
           <p className="text-xs sm:text-sm text-[#B5B0A6] mt-1">
-            منشئ المنتجات السريع بالمصفوفة مع ضغط الصور تلقائياً بصيغة WebP.
+            منشئ المنتجات السريع بالمصفوفة مع تعديل النمر والصور والألوان.
           </p>
         </div>
 
@@ -352,7 +509,7 @@ export const AdminProductsPage: React.FC = () => {
         ) : (
           <div className="inline-flex items-center gap-2 px-4 min-h-[44px] rounded-xl bg-[#121216] border border-white/10 text-xs text-[#B5B0A6]">
             <Lock className="w-4 h-4 text-[#D4AF37]" />
-            <span>إضافة أو تعديل أو حذف المنتجات متاحة للمدير العام فقط</span>
+            <span>يمكنك تعديل المنشورات والنمر — إنشاء أو حذف المنتجات للمدير العام فقط</span>
           </div>
         )}
       </div>
@@ -687,8 +844,8 @@ export const AdminProductsPage: React.FC = () => {
         </form>
       )}
 
-      {/* Edit Product Form + Gallery Images & Colors Management (Manager Only) */}
-      {liveEditingProduct && isManager && (
+      {/* Edit Product Form + Sizes/Variants Matrix + Gallery Images & Colors Management */}
+      {liveEditingProduct && canEditProduct && (
         <div className="bg-[#121216] border border-[#D4AF37]/45 rounded-2xl p-5 sm:p-6 space-y-6">
           <form onSubmit={handleSaveEdit} className="space-y-4">
             <div className="flex items-center justify-between">
@@ -697,7 +854,7 @@ export const AdminProductsPage: React.FC = () => {
               </h2>
               <button
                 type="button"
-                onClick={() => setEditingProduct(null)}
+                onClick={closeEditPanel}
                 aria-label="إغلاق نموذج التعديل"
                 className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#B5B0A6] hover:text-white"
               >
@@ -802,7 +959,7 @@ export const AdminProductsPage: React.FC = () => {
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
                 type="button"
-                onClick={() => setEditingProduct(null)}
+                onClick={closeEditPanel}
                 className="min-h-[44px] px-5 rounded-xl bg-[#19191F] border border-white/10 text-xs text-[#B5B0A6]"
               >
                 إلغاء
@@ -815,6 +972,187 @@ export const AdminProductsPage: React.FC = () => {
               </button>
             </div>
           </form>
+
+          {/* Existing Sizes & Quantities Per Color Matrix Editor */}
+          <div className="pt-5 border-t border-white/[0.08] space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-xs sm:text-sm font-bold text-[#D4AF37] flex items-center gap-2">
+                  <Ruler className="w-4 h-4" />
+                  <span>تعديل النمر والكميات المتوفرة لكل لون</span>
+                </h3>
+                <p className="text-[11px] text-[#9C978E] mt-0.5">
+                  عدّلي كمية كل نمرة ولكل لون مباشرة، أو أضيفي نمرة جديدة غير موجودة مسبقاً.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min={0}
+                  value={editBulkQty}
+                  onChange={(e) => setEditBulkQty(e.target.value)}
+                  className="w-16 h-9 px-2 rounded-lg bg-[#19191F] border border-white/10 text-xs text-center text-[#FAF8F5] tabular-nums"
+                />
+                <button
+                  type="button"
+                  onClick={handleFillEditMatrix}
+                  className="h-9 px-3 rounded-lg bg-[#19191F] border border-[#D4AF37]/40 text-xs font-semibold text-[#D4AF37] hover:bg-[#D4AF37] hover:text-[#0A0A0C]"
+                >
+                  تعبئة الكل بـ {editBulkQty || 0}
+                </button>
+              </div>
+            </div>
+
+            {(liveEditingProduct.group === 'shoes' || editSizesList.length > 0) && (
+              <div className="flex flex-wrap items-center gap-2 bg-[#19191F]/70 border border-white/[0.06] rounded-xl p-3">
+                <span className="text-[11px] font-medium text-[#B5B0A6]">النمر المفعّلة:</span>
+                {SHOE_SIZES.map((sz) => {
+                  const active = editSizesList.includes(sz);
+                  return (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => handleToggleEditSize(sz)}
+                      className={`min-h-[32px] px-2.5 rounded-lg border text-xs font-bold tabular-nums transition-colors ${
+                        active
+                          ? 'bg-[#D4AF37] border-[#D4AF37] text-[#0A0A0C]'
+                          : 'bg-[#121216] border-white/10 text-[#B5B0A6] hover:border-[#D4AF37]/50'
+                      }`}
+                    >
+                      {active ? `✓ ${sz}` : `+ ${sz}`}
+                    </button>
+                  );
+                })}
+                <div className="flex items-center gap-1.5 mr-auto">
+                  <input
+                    type="text"
+                    value={customEditSize}
+                    onChange={(e) => setCustomEditSize(e.target.value)}
+                    placeholder="نمرة أخرى (مثل 42)"
+                    className="w-28 h-8 px-2.5 rounded-lg bg-[#121216] border border-white/10 text-xs text-[#FAF8F5] tabular-nums focus:outline-none focus:border-[#D4AF37]"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddCustomEditSize}
+                    className="h-8 px-2.5 rounded-lg bg-[#121216] border border-[#D4AF37]/40 text-[11px] font-semibold text-[#D4AF37] hover:bg-[#D4AF37] hover:text-[#0A0A0C]"
+                  >
+                    + إضافة
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="overflow-x-auto bg-[#19191F]/70 border border-white/[0.06] rounded-xl p-3">
+              <table className="w-full text-right text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-white/[0.08] text-[#B5B0A6]">
+                    <th className="py-2 px-3 font-semibold">اللون</th>
+                    {editSizesList.length > 0 ? (
+                      editSizesList.map((sz) => (
+                        <th key={sz} className="py-2 px-2 text-center font-bold tabular-nums">
+                          نمرة {sz}
+                        </th>
+                      ))
+                    ) : (
+                      <th className="py-2 px-3 font-semibold">الكمية المتوفرة</th>
+                    )}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.05]">
+                  {liveEditingProduct.colors.map((col) => (
+                    <tr key={col.id}>
+                      <td className="py-2.5 px-3 font-semibold text-[#FAF8F5] whitespace-nowrap">
+                        <span className="inline-flex items-center gap-2">
+                          <span
+                            className="w-3 h-3 rounded-full border border-white/25"
+                            style={{ backgroundColor: col.hex }}
+                          />
+                          <span>{col.name}</span>
+                        </span>
+                      </td>
+                      {editSizesList.length > 0 ? (
+                        editSizesList.map((sz) => {
+                          const key = getEditVariantKey(col.id, sz);
+                          const existing = liveEditingProduct.variants?.find(
+                            (v) => v.colorId === col.id && v.sizeLabel === sz
+                          );
+                          const reservedQty = existing?.reservedQuantity || 0;
+                          const cellVal = editMatrixQuantities[key] ?? existing?.stockQuantity ?? 0;
+                          return (
+                            <td key={sz} className="py-2 px-1.5 text-center align-top">
+                              <input
+                                type="number"
+                                min={reservedQty}
+                                value={cellVal}
+                                onChange={(e) =>
+                                  setEditMatrixQuantities((prev) => ({
+                                    ...prev,
+                                    [key]: Math.max(reservedQty, Number(e.target.value) || 0),
+                                  }))
+                                }
+                                className="w-16 h-9 px-1.5 rounded-lg bg-[#121216] border border-white/10 text-xs text-center text-[#FAF8F5] tabular-nums focus:outline-none focus:border-[#D4AF37]"
+                              />
+                              {reservedQty > 0 && (
+                                <span className="block text-[10px] text-amber-300 mt-0.5 tabular-nums">
+                                  محجوز: {reservedQty}
+                                </span>
+                              )}
+                            </td>
+                          );
+                        })
+                      ) : (
+                        <td className="py-2 px-3">
+                          {(() => {
+                            const key = getEditVariantKey(col.id);
+                            const existing = liveEditingProduct.variants?.find(
+                              (v) => v.colorId === col.id && !v.sizeLabel
+                            );
+                            const reservedQty = existing?.reservedQuantity || 0;
+                            const cellVal =
+                              editMatrixQuantities[key] ?? existing?.stockQuantity ?? 0;
+                            return (
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="number"
+                                  min={reservedQty}
+                                  value={cellVal}
+                                  onChange={(e) =>
+                                    setEditMatrixQuantities((prev) => ({
+                                      ...prev,
+                                      [key]: Math.max(reservedQty, Number(e.target.value) || 0),
+                                    }))
+                                  }
+                                  className="w-24 h-9 px-2.5 rounded-lg bg-[#121216] border border-white/10 text-xs text-center text-[#FAF8F5] tabular-nums focus:outline-none focus:border-[#D4AF37]"
+                                />
+                                {reservedQty > 0 && (
+                                  <span className="text-[10px] text-amber-300 tabular-nums">
+                                    محجوز: {reservedQty}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })()}
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={handleSaveVariantsMatrix}
+                disabled={isSavingVariants}
+                className="inline-flex items-center gap-2 min-h-[42px] px-5 rounded-xl bg-[#D4AF37] text-[#0A0A0C] text-xs sm:text-sm font-bold hover:bg-[#E5C76B] disabled:opacity-60"
+              >
+                <Save className="w-4 h-4" />
+                <span>{isSavingVariants ? 'جاري حفظ النمر...' : 'حفظ تعديلات النمر والكميات'}</span>
+              </button>
+            </div>
+          </div>
 
           {/* Gallery Images & Colors Management */}
           <div className="pt-5 border-t border-white/[0.08] grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -1062,8 +1400,8 @@ export const AdminProductsPage: React.FC = () => {
                     </span>
                   </td>
                   <td className="py-3 px-4">
-                    {isManager ? (
-                      <div className="inline-flex items-center gap-1">
+                    <div className="inline-flex items-center gap-1">
+                      {canEditProduct && (
                         <button
                           type="button"
                           onClick={() => startEditProduct(p)}
@@ -1072,6 +1410,8 @@ export const AdminProductsPage: React.FC = () => {
                         >
                           <Pencil className="w-4 h-4" />
                         </button>
+                      )}
+                      {isManager && (
                         <button
                           type="button"
                           onClick={() => deleteProduct(p.id)}
@@ -1080,10 +1420,8 @@ export const AdminProductsPage: React.FC = () => {
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
-                      </div>
-                    ) : (
-                      <span className="text-[11px] text-[#7C776E]">للعرض فقط</span>
-                    )}
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}

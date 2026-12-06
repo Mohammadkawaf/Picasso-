@@ -1026,6 +1026,116 @@ export async function updateVariantStockInDb(
   if (error) throw new Error(error.message);
 }
 
+export async function saveProductVariantsInDb(
+  productId: string,
+  entries: Array<{ colorId: string; sizeLabel?: string; stockQuantity: number }>
+): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const normalizedEntries = entries.map((entry) => ({
+    colorId: entry.colorId,
+    sizeLabel: (entry.sizeLabel || '').trim(),
+    stockQuantity: Math.max(0, Math.floor(entry.stockQuantity)),
+  }));
+
+  const { error } = await supabase.rpc('admin_save_product_variants', {
+    p_product_id: productId,
+    p_entries: normalizedEntries.map((entry) => ({
+      color_id: entry.colorId,
+      size_label: entry.sizeLabel,
+      stock_quantity: entry.stockQuantity,
+    })),
+  });
+
+  if (!error) return;
+
+  const isMissingRpc =
+    error.code === 'PGRST202' ||
+    /could not find the function|schema cache|does not exist/i.test(error.message || '');
+
+  if (!isMissingRpc) {
+    throw new Error(error.message);
+  }
+
+  // Fallback direct table sync when schema.sql hasn't been re-run yet in Supabase SQL Editor
+  const { data: productRow, error: prodErr } = await supabase
+    .from('products')
+    .select('sku')
+    .eq('id', productId)
+    .maybeSingle();
+  if (prodErr) throw new Error(prodErr.message);
+
+  const uniqueSizes = Array.from(
+    new Set(normalizedEntries.map((e) => e.sizeLabel).filter(Boolean))
+  );
+
+  if (uniqueSizes.length > 0) {
+    const sizeRows = uniqueSizes.map((sizeLabel, idx) => ({
+      product_id: productId,
+      size_label: sizeLabel,
+      sort_order: /^\d+$/.test(sizeLabel) ? Number(sizeLabel) : 100 + idx,
+    }));
+    const { error: sizeUpsertErr } = await supabase
+      .from('product_sizes')
+      .upsert(sizeRows, { onConflict: 'product_id,size_label', ignoreDuplicates: true });
+    if (sizeUpsertErr) {
+      throw new Error(
+        /row-level security|permission/i.test(sizeUpsertErr.message)
+          ? 'يرجى تشغيل التحديث الأخير من ملف supabase/schema.sql في محرر SQL لتفعيل الصلاحية.'
+          : sizeUpsertErr.message
+      );
+    }
+  }
+
+  const [{ data: dbSizes, error: dbSizesErr }, { data: dbVariants, error: dbVariantsErr }] =
+    await Promise.all([
+      supabase.from('product_sizes').select('id, size_label').eq('product_id', productId),
+      supabase
+        .from('product_variants')
+        .select('id, color_id, size_id, reserved_quantity')
+        .eq('product_id', productId),
+    ]);
+
+  if (dbSizesErr) throw new Error(dbSizesErr.message);
+  if (dbVariantsErr) throw new Error(dbVariantsErr.message);
+
+  const sizeIdByLabel = new Map<string, string>(
+    (dbSizes || []).map((row) => [String(row.size_label), String(row.id)])
+  );
+
+  const existingVariants = dbVariants || [];
+  const baseSku = productRow?.sku ? String(productRow.sku) : `PIC-${productId.slice(0, 4)}`;
+
+  for (const entry of normalizedEntries) {
+    const sizeId = entry.sizeLabel ? sizeIdByLabel.get(entry.sizeLabel) ?? null : null;
+    const existing = existingVariants.find(
+      (v) =>
+        String(v.color_id) === entry.colorId &&
+        (sizeId ? String(v.size_id || '') === sizeId : v.size_id === null)
+    );
+
+    if (existing) {
+      const safeQty = Math.max(Number(existing.reserved_quantity || 0), entry.stockQuantity);
+      const { error: updErr } = await supabase
+        .from('product_variants')
+        .update({ stock_quantity: safeQty, is_active: true })
+        .eq('id', existing.id);
+      if (updErr) throw new Error(updErr.message);
+    } else {
+      const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
+      const skuVariant = `${baseSku}-${entry.colorId.slice(0, 4)}-${entry.sizeLabel || 'STD'}-${suffix}`;
+      const { error: insErr } = await supabase.from('product_variants').insert({
+        product_id: productId,
+        color_id: entry.colorId,
+        size_id: sizeId,
+        sku_variant: skuVariant,
+        stock_quantity: entry.stockQuantity,
+        is_active: true,
+      });
+      if (insErr) throw new Error(insErr.message);
+    }
+  }
+}
+
 export async function addProductColorInDb(payload: {
   productId: string;
   colorName: string;
