@@ -28,7 +28,14 @@ const PROOF_STATUS_META: Record<
 };
 
 export const AdminTransfersPage: React.FC = () => {
-  const { transferProofs, orders, approveTransferProof, rejectTransferProof, showToast } = useStore();
+  const {
+    transferProofs,
+    orders,
+    storeSettings,
+    approveTransferProof,
+    rejectTransferProof,
+    showToast,
+  } = useStore();
 
   const [filter, setFilter] = useState<'all' | TransferProofStatus>('all');
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
@@ -58,7 +65,10 @@ export const AdminTransfersPage: React.FC = () => {
   };
 
   const handleCopyWhatsApp = async (order: Order) => {
-    const text = formatWhatsAppPaymentConfirmationText(order);
+    const text = formatWhatsAppPaymentConfirmationText(
+      order,
+      storeSettings.officialPickupAddress
+    );
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -368,7 +378,10 @@ export const AdminTransfersPage: React.FC = () => {
             </div>
 
             <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-[#FAF8F5] bg-[#19191F] border border-white/[0.08] rounded-xl p-4 max-h-64 overflow-y-auto">
-              {formatWhatsAppPaymentConfirmationText(whatsAppOrder)}
+              {formatWhatsAppPaymentConfirmationText(
+                whatsAppOrder,
+                storeSettings.officialPickupAddress
+              )}
             </pre>
 
             <div className="flex flex-wrap items-center justify-end gap-2.5">
@@ -391,7 +404,10 @@ export const AdminTransfersPage: React.FC = () => {
               </button>
 
               <a
-                href={buildWhatsAppPaymentConfirmationUrl(whatsAppOrder)}
+                href={buildWhatsAppPaymentConfirmationUrl(
+                  whatsAppOrder,
+                  storeSettings.officialPickupAddress
+                )}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="min-h-[42px] px-5 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-2 hover:bg-emerald-500 transition-colors"

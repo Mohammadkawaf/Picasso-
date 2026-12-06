@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import { StoreProvider } from './context/StoreContext';
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { StoreProvider, useStore } from './context/StoreContext';
 import { StoreLayout } from './components/layout/StoreLayout';
 import { ToastContainer } from './components/common/ToastContainer';
 import { OfflineIndicator } from './components/common/OfflineIndicator';
@@ -15,6 +15,7 @@ import { ReserveProductPage } from './pages/store/ReserveProductPage';
 import { LoginPage } from './pages/account/LoginPage';
 import { RegisterPage } from './pages/account/RegisterPage';
 import { ForgotPasswordPage } from './pages/account/ForgotPasswordPage';
+import { ResetPasswordPage } from './pages/account/ResetPasswordPage';
 import { ProfilePage } from './pages/account/ProfilePage';
 import { OrdersPage } from './pages/account/OrdersPage';
 import { ReservationsPage } from './pages/account/ReservationsPage';
@@ -46,11 +47,26 @@ function ScrollToTop() {
   return null;
 }
 
+function PasswordRecoveryRedirect() {
+  const { isPasswordRecovery } = useStore();
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (isPasswordRecovery && pathname !== '/reset-password') {
+      navigate('/reset-password', { replace: true });
+    }
+  }, [isPasswordRecovery, pathname, navigate]);
+
+  return null;
+}
+
 export default function App() {
   return (
     <BrowserRouter>
       <StoreProvider>
         <ScrollToTop />
+        <PasswordRecoveryRedirect />
         <Routes>
           {/* Customer Storefront Routes */}
           <Route
@@ -132,6 +148,14 @@ export default function App() {
             element={
               <StoreLayout>
                 <ForgotPasswordPage />
+              </StoreLayout>
+            }
+          />
+          <Route
+            path="/reset-password"
+            element={
+              <StoreLayout>
+                <ResetPasswordPage />
               </StoreLayout>
             }
           />

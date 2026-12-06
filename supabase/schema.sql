@@ -1080,15 +1080,41 @@ BEGIN
 
   v_old_status := v_order.status;
 
-  IF p_new_status = 'cancelled' AND v_old_status IN ('awaiting_transfer_proof', 'transfer_under_review', 'payment_rejected') THEN
-    FOR v_item IN SELECT variant_id, quantity FROM public.order_items WHERE order_id = v_order.id
-    LOOP
-      IF v_item.variant_id IS NOT NULL THEN
-        UPDATE public.product_variants
-        SET reserved_quantity = GREATEST(0, reserved_quantity - v_item.quantity)
-        WHERE id = v_item.variant_id;
-      END IF;
-    END LOOP;
+  IF p_new_status = 'cancelled' AND v_old_status <> 'cancelled' THEN
+    IF v_old_status IN ('awaiting_transfer_proof', 'transfer_under_review', 'payment_rejected') THEN
+      FOR v_item IN SELECT variant_id, quantity FROM public.order_items WHERE order_id = v_order.id
+      LOOP
+        IF v_item.variant_id IS NOT NULL THEN
+          UPDATE public.product_variants
+          SET reserved_quantity = GREATEST(0, reserved_quantity - v_item.quantity)
+          WHERE id = v_item.variant_id;
+        END IF;
+      END LOOP;
+    ELSIF v_old_status IN ('payment_confirmed', 'preparing', 'ready_for_pickup', 'completed') THEN
+      FOR v_item IN
+        SELECT variant_id, quantity, product_id, product_name_snapshot, color_name_snapshot, size_snapshot, unit_price_snapshot
+        FROM public.order_items
+        WHERE order_id = v_order.id
+      LOOP
+        IF v_item.variant_id IS NOT NULL THEN
+          UPDATE public.product_variants
+          SET stock_quantity = stock_quantity + v_item.quantity
+          WHERE id = v_item.variant_id;
+
+          INSERT INTO public.inventory_movements (
+            product_id, variant_id, actor_user_id, movement_type, quantity_delta,
+            unit_price_syp, product_name_snapshot, variant_label_snapshot, note
+          )
+          VALUES (
+            v_item.product_id, v_item.variant_id, v_uid, 'restock',
+            v_item.quantity, COALESCE(v_item.unit_price_snapshot, 0),
+            COALESCE(v_item.product_name_snapshot, ''),
+            trim(COALESCE(v_item.color_name_snapshot, '') || COALESCE(' · ' || v_item.size_snapshot, '')),
+            'إرجاع للمخزون بعد إلغاء الطلب رقم ' || v_order.order_number
+          );
+        END IF;
+      END LOOP;
+    END IF;
   END IF;
 
   UPDATE public.orders
@@ -1096,22 +1122,22 @@ BEGIN
   WHERE id = p_order_id
   RETURNING * INTO v_order;
 
-  IF p_new_status IS DISTINCT FROM v_old_status AND p_new_status IN ('confirmed', 'shipping', 'delivered', 'cancelled') THEN
+  IF p_new_status IS DISTINCT FROM v_old_status AND p_new_status IN ('preparing', 'ready_for_pickup', 'completed', 'cancelled') THEN
     INSERT INTO public.notifications (recipient_user_id, type, title, body, reference_type, reference_id)
     VALUES (
       v_order.user_id,
       'order_status_' || p_new_status::text,
       CASE p_new_status
-        WHEN 'confirmed' THEN 'تم تأكيد طلبكِ'
-        WHEN 'shipping' THEN 'طلبكِ قيد التجهيز والشحن'
-        WHEN 'delivered' THEN 'تم تسليم طلبكِ بنجاح'
+        WHEN 'preparing' THEN 'تم تأكيد طلبكِ'
+        WHEN 'ready_for_pickup' THEN 'طلبكِ جاهز للاستلام الآن'
+        WHEN 'completed' THEN 'تم تسليم طلبكِ بنجاح'
         WHEN 'cancelled' THEN 'تم إلغاء الطلب'
         ELSE 'تحديث حالة الطلب'
       END,
       CASE p_new_status
-        WHEN 'confirmed' THEN 'الطلب رقم ' || v_order.order_number || ' مؤكد وجاري تجهيزه لكِ في PICASSO.'
-        WHEN 'shipping' THEN 'الطلب رقم ' || v_order.order_number || ' قيد التجهيز والشحن الآن.'
-        WHEN 'delivered' THEN 'شكراً لتسوقكِ من PICASSO! تم تسليم الطلب رقم ' || v_order.order_number || '.'
+        WHEN 'preparing' THEN 'الطلب رقم ' || v_order.order_number || ' مؤكد وجاري تجهيزه لكِ في PICASSO.'
+        WHEN 'ready_for_pickup' THEN 'الطلب رقم ' || v_order.order_number || ' جاهز للاستلام الآن من متجر PICASSO.'
+        WHEN 'completed' THEN 'شكراً لتسوقكِ من PICASSO! تم تسليم الطلب رقم ' || v_order.order_number || '.'
         WHEN 'cancelled' THEN 'تم إلغاء الطلب رقم ' || v_order.order_number || ' من قِبل الإدارة.'
         ELSE 'تم تحديث حالة الطلب رقم ' || v_order.order_number || '.'
       END,

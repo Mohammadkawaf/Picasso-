@@ -36,8 +36,9 @@ import {
   buildSyntheticPhoneAuthEmail,
   canSubmitTransferProof,
   computeReservationExpiry,
+  getColorAvailableStock,
   isEmailIdentifier,
-  isProductSizeAvailable,
+  isProductVariantAvailable,
   isShamCashConfigured,
 } from '../config/storeConfig';
 import { isSupabaseEnabled, supabase } from '../lib/supabase';
@@ -157,6 +158,8 @@ interface StoreContextValue {
     password: string;
   }) => Promise<'signed_in' | 'confirm_email' | 'error'>;
   requestPasswordReset: (email: string) => Promise<boolean>;
+  isPasswordRecovery: boolean;
+  updatePassword: (newPassword: string) => Promise<boolean>;
   updateProfile: (updates: Partial<UserProfile>) => Promise<void> | void;
   logoutSession: () => Promise<void> | void;
   createOrderRequest: (payload: {
@@ -296,6 +299,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
   const [staffRole, setStaffRole] = useState<AdminRole | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState<boolean>(isSupabaseEnabled);
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(false);
   const [orders, setOrders] = useState<Order[]>(() =>
     isSupabaseEnabled ? [] : readStorage('picasso_orders_v1', MOCK_ADMIN_ORDERS)
   );
@@ -580,7 +584,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     void hydrateFromSupabase();
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(() => {
+    } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setIsPasswordRecovery(true);
+      }
       void hydrateFromSupabase();
     });
     return () => subscription.unsubscribe();
@@ -729,19 +736,37 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     selectedSize?: string,
     quantity = 1
   ) => {
-    if (!isProductSizeAvailable(product, selectedSize)) {
-      showToast('عذراً، هذا المنتج أو المقاس المحدد غير متوفر حالياً', 'error');
+    if (!isProductVariantAvailable(product, selectedColor.id, selectedSize)) {
+      showToast('عذراً، اللون أو المقاس المحدد غير متوفر حالياً', 'error');
+      return;
+    }
+    const maxStock = getColorAvailableStock(product, selectedColor.id, selectedSize);
+    if (maxStock <= 0) {
+      showToast('عذراً، نفدت كمية هذا اللون والمقاس حالياً', 'error');
       return;
     }
     const itemKey = `${product.id}-${selectedColor.id}-${selectedSize || 'nosize'}`;
+    const existingItem = cart.find((i) => i.id === itemKey);
+    if (existingItem && existingItem.quantity >= maxStock) {
+      showToast(`الحد الأقصى المتوفر من هذا اللون والمقاس هو ${maxStock} قطعة`, 'info');
+      return;
+    }
+    const nextQty = Math.min((existingItem?.quantity || 0) + quantity, maxStock);
     setCart((prev) => {
       const existing = prev.find((i) => i.id === itemKey);
       if (existing) {
-        return prev.map((i) =>
-          i.id === itemKey ? { ...i, quantity: Math.min(i.quantity + quantity, product.stock) } : i
-        );
+        return prev.map((i) => (i.id === itemKey ? { ...i, quantity: nextQty } : i));
       }
-      return [...prev, { id: itemKey, product, selectedColor, selectedSize, quantity }];
+      return [
+        ...prev,
+        {
+          id: itemKey,
+          product,
+          selectedColor,
+          selectedSize,
+          quantity: Math.min(quantity, maxStock),
+        },
+      ];
     });
     showToast(`تمت إضافة "${product.name}" إلى سلة المشتريات`, 'success');
   };
@@ -751,10 +776,26 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       removeFromCart(cartItemId);
       return;
     }
+    const targetItem = cart.find((i) => i.id === cartItemId);
+    if (!targetItem) return;
+    const liveProduct = products.find((p) => p.id === targetItem.product.id) || targetItem.product;
+    const maxStock = getColorAvailableStock(
+      liveProduct,
+      targetItem.selectedColor.id,
+      targetItem.selectedSize
+    );
+    if (maxStock <= 0) {
+      removeFromCart(cartItemId);
+      showToast('نفدت الكمية المتوفرة من هذا اللون والمقاس', 'error');
+      return;
+    }
+    if (quantity > maxStock) {
+      showToast(`المتوفر حالياً من هذا اللون والمقاس ${maxStock} قطعة فقط`, 'info');
+    }
     setCart((prev) =>
       prev.map((item) =>
         item.id === cartItemId
-          ? { ...item, quantity: Math.min(quantity, item.product.stock) }
+          ? { ...item, product: liveProduct, quantity: Math.min(quantity, maxStock) }
           : item
       )
     );
@@ -886,12 +927,37 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       showToast('تم إرسال رابط استعادة كلمة المرور إلى بريدكِ', 'success');
       return true;
     }
-    const { error } = await supabase.auth.resetPasswordForEmail(email.trim());
+    const redirectTo =
+      typeof window !== 'undefined' ? `${window.location.origin}/reset-password` : undefined;
+    const { error } = await supabase.auth.resetPasswordForEmail(
+      email.trim(),
+      redirectTo ? { redirectTo } : undefined
+    );
     if (error) {
       showToast(error.message || 'تعذر إرسال رابط الاستعادة', 'error');
       return false;
     }
     showToast('تم إرسال رابط استعادة كلمة المرور إلى بريدكِ', 'success');
+    return true;
+  };
+
+  const updatePassword = async (newPassword: string): Promise<boolean> => {
+    if (!isSupabaseEnabled || !supabase) {
+      setIsPasswordRecovery(false);
+      showToast('تم تعيين كلمة المرور الجديدة بنجاح', 'success');
+      return true;
+    }
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) {
+      showToast(
+        error.message || 'تعذر تحديث كلمة المرور — تأكدي من صلاحية رابط الاستعادة',
+        'error'
+      );
+      return false;
+    }
+    setIsPasswordRecovery(false);
+    await hydrateFromSupabase();
+    showToast('تم تعيين كلمة المرور الجديدة بنجاح', 'success');
     return true;
   };
 
@@ -1056,8 +1122,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     customerPhone: string;
     pickupBranch?: string;
   }): Promise<Reservation | null> => {
-    if (!isProductSizeAvailable(payload.product, payload.size)) {
-      showToast('عذراً، لا يمكن حجز منتج أو مقاس غير متوفر حالياً', 'error');
+    if (!isProductVariantAvailable(payload.product, payload.color.id, payload.size)) {
+      showToast('عذراً، لا يمكن حجز منتج أو لون أو مقاس غير متوفر حالياً', 'error');
       return null;
     }
 
@@ -2114,6 +2180,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         loginWithPassword,
         registerWithPassword,
         requestPasswordReset,
+        isPasswordRecovery,
+        updatePassword,
         updateProfile,
         logoutSession,
         createOrderRequest,
