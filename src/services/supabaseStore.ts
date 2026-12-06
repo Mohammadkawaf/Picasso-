@@ -1209,7 +1209,7 @@ export async function fetchStaffNotificationsFromDb(): Promise<AdminNotification
     .select('id, type, title, body, reference_type, reference_id, is_read, created_at')
     .not('target_staff_role', 'is', null)
     .order('created_at', { ascending: false })
-    .limit(20);
+    .limit(80);
 
   if (error || !data) return [];
   return data.map((row) => ({
@@ -1232,7 +1232,7 @@ export async function fetchCustomerNotificationsFromDb(userId: string): Promise<
     .eq('recipient_user_id', userId)
     .is('target_staff_role', null)
     .order('created_at', { ascending: false })
-    .limit(30);
+    .limit(80);
 
   if (error || !data) return [];
   return data.map((row) => ({
@@ -1250,6 +1250,59 @@ export async function fetchCustomerNotificationsFromDb(userId: string): Promise<
 export async function markStaffNotificationReadInDb(id: string): Promise<void> {
   if (!supabase) return;
   await supabase.from('notifications').update({ is_read: true }).eq('id', id);
+}
+
+export async function markAllNotificationsReadInDb(
+  scope: 'staff' | 'customer',
+  userId?: string
+): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase.rpc('mark_all_notifications_read', { p_scope: scope });
+  if (error) {
+    if (scope === 'staff') {
+      await supabase
+        .from('notifications')
+        .update({ is_read: true })
+        .not('target_staff_role', 'is', null)
+        .eq('is_read', false);
+    } else if (userId) {
+      await supabase
+        .from('notifications')
+        .update({ is_read: true })
+        .eq('recipient_user_id', userId)
+        .is('target_staff_role', null)
+        .eq('is_read', false);
+    }
+  }
+}
+
+export async function deleteNotificationInDb(id: string): Promise<void> {
+  if (!supabase) return;
+  await supabase.from('notifications').delete().eq('id', id);
+}
+
+export async function clearReadNotificationsInDb(
+  scope: 'staff' | 'customer',
+  userId?: string
+): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase.rpc('clear_read_notifications', { p_scope: scope });
+  if (error) {
+    if (scope === 'staff') {
+      await supabase
+        .from('notifications')
+        .delete()
+        .not('target_staff_role', 'is', null)
+        .eq('is_read', true);
+    } else if (userId) {
+      await supabase
+        .from('notifications')
+        .delete()
+        .eq('recipient_user_id', userId)
+        .is('target_staff_role', null)
+        .eq('is_read', true);
+    }
+  }
 }
 
 export async function fetchAuditLogsFromDb(): Promise<AdminAuditLog[]> {

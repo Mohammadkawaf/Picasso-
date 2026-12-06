@@ -17,6 +17,7 @@ import {
 import { useStore } from '../../context/StoreContext';
 import { formatSYP } from '../../utils/currency';
 import { buildStoreWhatsAppSupportUrl } from '../../config/storeConfig';
+import { getNotificationTargetRoute } from '../../components/common/NotificationCenter';
 import { AdminRole } from '../../types';
 
 export const AdminOverviewPage: React.FC = () => {
@@ -359,14 +360,19 @@ export const AdminOverviewPage: React.FC = () => {
       {/* Staff Notifications Overview */}
       {notifications.length > 0 && (
         <div className="bg-[#121216] border border-[#D4AF37]/25 rounded-2xl p-5 space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-bold text-[#FAF8F5] flex items-center gap-2">
               <Bell className="w-4 h-4 text-[#D4AF37]" />
               <span>أحدث التنبيهات الإدارية</span>
             </h2>
-            <span className="text-xs text-[#D4AF37] tabular-nums">
-              {notifications.filter((n) => !n.isRead).length} غير مقروء
-            </span>
+            <div className="flex items-center gap-3 text-xs">
+              <span className="text-[#D4AF37] tabular-nums">
+                {notifications.filter((n) => !n.isRead).length} غير مقروء
+              </span>
+              <Link to="/admin/notifications" className="text-[#FAF8F5] hover:text-[#D4AF37] hover:underline">
+                عرض كل الإشعارات
+              </Link>
+            </div>
           </div>
           <div className="divide-y divide-white/[0.06]">
             {notifications.slice(0, 5).map((notif) => (
@@ -384,14 +390,17 @@ export const AdminOverviewPage: React.FC = () => {
                   {!notif.isRead && (
                     <button
                       type="button"
-                      onClick={() => markNotificationRead(notif.id)}
+                      onClick={() => void markNotificationRead(notif.id)}
                       className="text-[#D4AF37] hover:underline"
                     >
                       تمت القراءة
                     </button>
                   )}
                   <Link
-                    to={notif.type === 'transfer_proof' ? '/admin/transfers' : '/admin/orders'}
+                    to={getNotificationTargetRoute(notif, 'staff')}
+                    onClick={() => {
+                      if (!notif.isRead) void markNotificationRead(notif.id);
+                    }}
                     className="text-[#FAF8F5] hover:text-[#D4AF37]"
                   >
                     فتح

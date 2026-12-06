@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Package,
   CalendarClock,
@@ -11,9 +11,12 @@ import {
   X,
   Bell,
   Check,
+  CheckCheck,
+  Trash2,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { isSyntheticAuthEmail } from '../../config/storeConfig';
+import { getNotificationTargetRoute } from '../../components/common/NotificationCenter';
 
 const SHOE_SIZES = ['36', '37', '38', '39', '40', '41'];
 
@@ -27,19 +30,38 @@ export const ProfilePage: React.FC = () => {
     favorites,
     customerNotifications,
     markCustomerNotificationRead,
+    markAllCustomerNotificationsRead,
+    deleteCustomerNotification,
+    clearReadCustomerNotifications,
     requestBrowserNotifications,
     updateProfile,
     logoutSession,
   } = useStore();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [notifTab, setNotifTab] = useState<'all' | 'unread'>('all');
   const [fullName, setFullName] = useState(user?.fullName || '');
   const [phone, setPhone] = useState(user?.phone || '');
   const [city, setCity] = useState(user?.city || 'حلب');
   const [address, setAddress] = useState(user?.address || '');
   const [preferredSize, setPreferredSize] = useState(user?.preferredSize || '');
+
+  const unreadNotifCount = useMemo(
+    () => customerNotifications.filter((n) => !n.isRead).length,
+    [customerNotifications]
+  );
+  const readNotifCount = customerNotifications.length - unreadNotifCount;
+  const visibleCustomerNotifications = useMemo(
+    () =>
+      (notifTab === 'unread'
+        ? customerNotifications.filter((n) => !n.isRead)
+        : customerNotifications
+      ).slice(0, 50),
+    [customerNotifications, notifTab]
+  );
 
   useEffect(() => {
     if (user) {
@@ -50,6 +72,13 @@ export const ProfilePage: React.FC = () => {
       setPreferredSize(user.preferredSize || '');
     }
   }, [user]);
+
+  useEffect(() => {
+    if (location.hash === '#notifications') {
+      const target = document.getElementById('notifications');
+      target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [location.hash]);
 
   if (!user) {
     return (
@@ -346,13 +375,17 @@ export const ProfilePage: React.FC = () => {
       )}
 
       {/* Customer In-App Notifications */}
-      <section className="bg-[#121216] border border-white/[0.08] rounded-2xl p-6 space-y-4">
+      <section
+        id="notifications"
+        className="bg-[#121216] border border-white/[0.08] rounded-2xl p-6 space-y-4 scroll-mt-20"
+      >
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-3">
           <div className="flex items-center gap-2">
             <Bell className="w-4 h-4 text-[#D4AF37]" />
-            <h2 className="text-base font-bold text-[#FAF8F5]">إشعارات الطلبات والحجوزات</h2>
+            <h2 className="text-base font-bold text-[#FAF8F5]">سجل إشعارات الطلبات والحجوزات</h2>
           </div>
-          <div className="flex items-center gap-3">
+
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               onClick={() => void requestBrowserNotifications()}
@@ -360,19 +393,68 @@ export const ProfilePage: React.FC = () => {
             >
               تفعيل تنبيهات الجهاز
             </button>
-            <span className="text-xs text-[#B5B0A6] tabular-nums">
-              {customerNotifications.filter((n) => !n.isRead).length} غير مقروء
-            </span>
+            {unreadNotifCount > 0 && (
+              <button
+                type="button"
+                onClick={() => void markAllCustomerNotificationsRead()}
+                className="inline-flex items-center gap-1 text-[11px] font-bold text-[#D4AF37] hover:underline"
+              >
+                <CheckCheck className="w-3.5 h-3.5" />
+                <span>تعليم الكل كمقروء</span>
+              </button>
+            )}
+            {readNotifCount > 0 && (
+              <button
+                type="button"
+                onClick={() => void clearReadCustomerNotifications()}
+                className="inline-flex items-center gap-1 text-[11px] text-[#9C978E] hover:text-red-300"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>حذف المقروءة ({readNotifCount})</span>
+              </button>
+            )}
           </div>
         </div>
 
-        {customerNotifications.length === 0 ? (
-          <p className="text-xs text-[#7C776E] py-4 text-center">
-            ستظهر هنا تحديثات تأكيد الدفع وحالة طلباتكِ وحجوزاتكِ أولاً بأول.
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#0D0D10] border border-white/[0.06]">
+            <button
+              type="button"
+              onClick={() => setNotifTab('all')}
+              className={`min-h-[32px] px-3 rounded-lg text-xs font-semibold tabular-nums transition-colors ${
+                notifTab === 'all'
+                  ? 'bg-[#D4AF37] text-[#0A0A0C]'
+                  : 'text-[#B5B0A6] hover:text-white'
+              }`}
+            >
+              الكل ({customerNotifications.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setNotifTab('unread')}
+              className={`min-h-[32px] px-3 rounded-lg text-xs font-semibold tabular-nums transition-colors ${
+                notifTab === 'unread'
+                  ? 'bg-[#D4AF37] text-[#0A0A0C]'
+                  : 'text-[#B5B0A6] hover:text-white'
+              }`}
+            >
+              غير المقروء ({unreadNotifCount})
+            </button>
+          </div>
+          <span className="text-[11px] text-[#7C776E]">
+            الإشعارات المقروءة تبقى محفوظة في السجل حتى تقومي بحذفها
+          </span>
+        </div>
+
+        {visibleCustomerNotifications.length === 0 ? (
+          <p className="text-xs text-[#7C776E] py-6 text-center">
+            {notifTab === 'unread'
+              ? 'لا توجد إشعارات غير مقروءة حالياً — جميع الإشعارات السابقة محفوظة في تبويب الكل.'
+              : 'ستظهر هنا تحديثات تأكيد الدفع وحالة طلباتكِ وحجوزاتكِ أولاً بأول.'}
           </p>
         ) : (
           <div className="space-y-2.5">
-            {customerNotifications.slice(0, 10).map((notif) => (
+            {visibleCustomerNotifications.map((notif) => (
               <div
                 key={notif.id}
                 className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
@@ -382,7 +464,7 @@ export const ProfilePage: React.FC = () => {
                 }`}
               >
                 <div className="space-y-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <p className="text-xs font-bold text-[#FAF8F5]">{notif.title}</p>
                     <span className="text-[10px] text-[#7C776E] tabular-nums" dir="ltr">
                       {notif.createdAt}
@@ -391,11 +473,11 @@ export const ProfilePage: React.FC = () => {
                   <p className="text-xs text-[#B5B0A6]">{notif.body}</p>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   {!notif.isRead && (
                     <button
                       type="button"
-                      onClick={() => markCustomerNotificationRead(notif.id)}
+                      onClick={() => void markCustomerNotificationRead(notif.id)}
                       className="min-h-[34px] px-3 rounded-lg bg-[#19191F] border border-white/10 text-[11px] text-[#D4AF37] inline-flex items-center gap-1 hover:border-[#D4AF37]"
                     >
                       <Check className="w-3.5 h-3.5" />
@@ -403,11 +485,22 @@ export const ProfilePage: React.FC = () => {
                     </button>
                   )}
                   <Link
-                    to={notif.referenceType === 'reservation' ? '/account/reservations' : '/account/orders'}
+                    to={getNotificationTargetRoute(notif, 'customer')}
+                    onClick={() => {
+                      if (!notif.isRead) void markCustomerNotificationRead(notif.id);
+                    }}
                     className="min-h-[34px] px-3 rounded-lg bg-[#D4AF37]/15 text-[11px] font-semibold text-[#D4AF37] inline-flex items-center"
                   >
                     عرض التفاصيل
                   </Link>
+                  <button
+                    type="button"
+                    onClick={() => void deleteCustomerNotification(notif.id)}
+                    aria-label="حذف الإشعار"
+                    className="min-h-[34px] min-w-[34px] rounded-lg bg-[#19191F] border border-white/10 text-[#9C978E] hover:text-red-400 hover:border-red-500/30 flex items-center justify-center"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
             ))}

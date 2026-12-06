@@ -24,11 +24,13 @@ import {
 } from 'lucide-react';
 import { AdminRole } from '../../types';
 import { PicassoLogo } from '../../components/common/PicassoLogo';
+import { NotificationCenter } from '../../components/common/NotificationCenter';
 import { useStore } from '../../context/StoreContext';
 
 const NAV_ITEMS = [
   { to: '/admin', label: 'لوحة الإحصائيات', icon: LayoutDashboard, end: true, managerOnly: false },
   { to: '/admin/pos', label: 'البيع السريع بالمحل', icon: Store, end: false, managerOnly: false },
+  { to: '/admin/notifications', label: 'سجل الإشعارات', icon: Bell, end: false, managerOnly: false },
   { to: '/admin/products', label: 'إدارة المنتجات', icon: ShoppingBag, end: false, managerOnly: false },
   { to: '/admin/categories', label: 'إدارة التصنيفات', icon: FolderTree, end: false, managerOnly: false },
   { to: '/admin/inventory', label: 'الألوان والمقاسات والمخزون', icon: Palette, end: false, managerOnly: false },
@@ -50,13 +52,16 @@ export const AdminLayout: React.FC = () => {
     staffRole,
     user,
     notifications,
+    notificationSoundEnabled,
+    toggleNotificationSound,
     markNotificationRead,
+    markAllNotificationsRead,
+    deleteNotification,
+    clearReadNotifications,
     requestBrowserNotifications,
   } = useStore();
   const [demoRole, setDemoRole] = useState<AdminRole>('manager');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [notifOpen, setNotifOpen] = useState(false);
-  const unreadCount = notifications.filter((n) => !n.isRead).length;
 
   if (isSupabaseEnabled && isAuthLoading) {
     return (
@@ -230,97 +235,19 @@ export const AdminLayout: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            {/* Staff Notifications Bell */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setNotifOpen((prev) => !prev)}
-                aria-label="إشعارات الطلبات والتحويلات"
-                className="relative min-h-[38px] min-w-[38px] rounded-xl bg-[#16161B] border border-white/10 flex items-center justify-center text-[#FAF8F5] hover:border-[#D4AF37]/50 transition-colors"
-              >
-                <Bell className="w-4 h-4 text-[#D4AF37]" />
-                {unreadCount > 0 && (
-                  <span className="absolute -top-1 -left-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#D4AF37] text-[#0A0A0C] text-[10px] font-bold flex items-center justify-center tabular-nums">
-                    {unreadCount}
-                  </span>
-                )}
-              </button>
-
-              {notifOpen && (
-                <div className="absolute left-0 mt-2 w-80 max-w-[90vw] rounded-2xl bg-[#121216] border border-[#D4AF37]/30 shadow-2xl z-50 overflow-hidden">
-                  <div className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[#FAF8F5]">
-                      إشعارات الإدارة ({unreadCount} غير مقروء)
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void requestBrowserNotifications()}
-                        className="text-[11px] font-medium text-[#D4AF37] hover:underline"
-                      >
-                        تفعيل تنبيهات الجهاز
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setNotifOpen(false)}
-                        className="text-xs text-[#7C776E] hover:text-white"
-                      >
-                        إغلاق
-                      </button>
-                    </div>
-                  </div>
-                  <div className="max-h-72 overflow-y-auto divide-y divide-white/[0.06]">
-                    {notifications.length === 0 ? (
-                      <p className="p-4 text-xs text-[#B5B0A6] text-center">
-                        لا توجد إشعارات جديدة حالياً.
-                      </p>
-                    ) : (
-                      notifications.slice(0, 10).map((notif) => (
-                        <div
-                          key={notif.id}
-                          className={`p-3.5 text-xs space-y-1 ${
-                            notif.isRead ? 'opacity-65' : 'bg-[#D4AF37]/[0.05]'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-bold text-[#FAF8F5]">{notif.title}</span>
-                            {!notif.isRead && (
-                              <button
-                                type="button"
-                                onClick={() => markNotificationRead(notif.id)}
-                                className="text-[10px] text-[#D4AF37] hover:underline shrink-0"
-                              >
-                                تعليم كمقروء
-                              </button>
-                            )}
-                          </div>
-                          <p className="text-[#B5B0A6] leading-relaxed">{notif.body}</p>
-                          <div className="flex items-center justify-between pt-1 text-[10px] text-[#7C776E]">
-                            <span dir="ltr" className="tabular-nums">
-                              {notif.createdAt}
-                            </span>
-                            <Link
-                              to={
-                                notif.type === 'transfer_proof'
-                                  ? '/admin/transfers'
-                                  : '/admin/orders'
-                              }
-                              onClick={() => {
-                                if (!notif.isRead) markNotificationRead(notif.id);
-                                setNotifOpen(false);
-                              }}
-                              className="text-[#D4AF37] hover:underline"
-                            >
-                              مراجعة الآن
-                            </Link>
-                          </div>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
+            {/* Staff Notifications Center */}
+            <NotificationCenter
+              mode="staff"
+              notifications={notifications}
+              onMarkRead={markNotificationRead}
+              onMarkAllRead={markAllNotificationsRead}
+              onDelete={deleteNotification}
+              onClearRead={clearReadNotifications}
+              onRequestBrowserAlerts={requestBrowserNotifications}
+              soundEnabled={notificationSoundEnabled}
+              onToggleSound={toggleNotificationSound}
+              archivePath="/admin/notifications"
+            />
 
             {isSupabaseEnabled && staffRole ? (
               <div className="inline-flex items-center gap-2 px-3.5 min-h-[38px] rounded-xl bg-[#16161B] border border-[#D4AF37]/30 text-xs shrink-0">

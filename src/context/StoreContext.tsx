@@ -48,10 +48,12 @@ import {
   adjustProductStockInDb,
   assignStaffByEmailInDb,
   cancelReservationInDb,
+  clearReadNotificationsInDb,
   createOrderInDb,
   createProductInDb,
   createProductMatrixInDb,
   createReservationInDb,
+  deleteNotificationInDb,
   deleteProductImageInDb,
   deleteProductInDb,
   ensureSupabaseSession,
@@ -73,6 +75,7 @@ import {
   fetchStockAlertsForAdmin,
   fetchStoreSettingsFromDb,
   fetchTransferProofsFromDb,
+  markAllNotificationsReadInDb,
   markStaffNotificationReadInDb,
   recordInStoreSaleInDb,
   releaseExpiredReservationsInDb,
@@ -124,8 +127,16 @@ interface StoreContextValue {
   auditLogs: AdminAuditLog[];
   stockAlerts: StockAlert[];
   inventoryMovements: InventoryMovement[];
+  notificationSoundEnabled: boolean;
+  toggleNotificationSound: () => void;
   markNotificationRead: (id: string) => Promise<void> | void;
+  markAllNotificationsRead: () => Promise<void> | void;
+  deleteNotification: (id: string) => Promise<void> | void;
+  clearReadNotifications: () => Promise<void> | void;
   markCustomerNotificationRead: (id: string) => Promise<void> | void;
+  markAllCustomerNotificationsRead: () => Promise<void> | void;
+  deleteCustomerNotification: (id: string) => Promise<void> | void;
+  clearReadCustomerNotifications: () => Promise<void> | void;
   requestBrowserNotifications: () => Promise<boolean>;
   toasts: ToastMessage[];
   showToast: (text: string, type?: 'success' | 'error' | 'info') => void;
@@ -297,8 +308,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [staffMembers, setStaffMembers] = useState<AdminStaffMember[]>(() =>
     isSupabaseEnabled ? [] : MOCK_STAFF
   );
-  const [notifications, setNotifications] = useState<AdminNotification[]>([]);
-  const [customerNotifications, setCustomerNotifications] = useState<AppNotification[]>([]);
+  const [notifications, setNotifications] = useState<AdminNotification[]>(() =>
+    isSupabaseEnabled ? [] : readStorage('picasso_staff_notifs_v1', [])
+  );
+  const [customerNotifications, setCustomerNotifications] = useState<AppNotification[]>(() =>
+    isSupabaseEnabled ? [] : readStorage('picasso_cust_notifs_v1', [])
+  );
+  const [notificationSoundEnabled, setNotificationSoundEnabled] = useState<boolean>(() =>
+    readStorage('picasso_notif_sound_v1', true)
+  );
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
   const [stockAlerts, setStockAlerts] = useState<StockAlert[]>(() =>
     isSupabaseEnabled ? [] : readStorage('picasso_stock_alerts_v1', [])
@@ -330,6 +348,44 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3400);
   }, []);
+
+  const playNotificationChime = useCallback(() => {
+    if (!notificationSoundEnabled || typeof window === 'undefined') return;
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const now = ctx.currentTime;
+      const playNote = (freq: number, start: number, duration: number) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.exponentialRampToValueAtTime(0.08, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + duration);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + duration);
+      };
+      playNote(587.33, now, 0.14);
+      playNote(880, now + 0.11, 0.22);
+    } catch {
+      // Ignore if audio context requires user gesture
+    }
+  }, [notificationSoundEnabled]);
+
+  const toggleNotificationSound = useCallback(() => {
+    setNotificationSoundEnabled((prev) => {
+      const next = !prev;
+      writeStorage('picasso_notif_sound_v1', next);
+      showToast(next ? 'تم تفعيل صوت تنبيهات الإشعارات' : 'تم كتم صوت تنبيهات الإشعارات', 'info');
+      return next;
+    });
+  }, [showToast]);
 
   const pushBrowserNotification = useCallback((title: string, body?: string) => {
     if (typeof window === 'undefined' || !('Notification' in window)) return;
@@ -388,6 +444,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     writeStorage('picasso_transfer_proofs_v1', transferProofs);
     writeStorage('picasso_stock_alerts_v1', stockAlerts);
     writeStorage('picasso_inv_movements_v1', inventoryMovements);
+    writeStorage('picasso_staff_notifs_v1', notifications);
+    writeStorage('picasso_cust_notifs_v1', customerNotifications);
   }, [
     products,
     favorites,
@@ -399,6 +457,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     transferProofs,
     stockAlerts,
     inventoryMovements,
+    notifications,
+    customerNotifications,
   ]);
 
   const hydrateFromSupabase = useCallback(async () => {
@@ -593,6 +653,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         (payload) => {
           if (payload.eventType === 'INSERT' && staffRole) {
             showToast('وصل طلب جديد للمتجر الآن', 'info');
+            playNotificationChime();
             pushBrowserNotification('PICASSO – طلب جديد', 'تم تسجيل طلب جديد في المتجر الآن');
           }
           scheduleSessionRefresh();
@@ -601,7 +662,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'reservations' },
-        scheduleSessionRefresh
+        (payload) => {
+          if (payload.eventType === 'INSERT' && staffRole) {
+            showToast('تم تثبيت حجز مجاني جديد (24 ساعة)', 'info');
+            playNotificationChime();
+            pushBrowserNotification('PICASSO – حجز مجاني جديد', 'بانتظار مراجعة الإدارة في سجل الحجوزات');
+          }
+          scheduleSessionRefresh();
+        }
       )
       .on(
         'postgres_changes',
@@ -609,6 +677,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         (payload) => {
           if (payload.eventType === 'INSERT' && staffRole) {
             showToast('أُرسل إثبات تحويل شام كاش جديد للمراجعة', 'info');
+            playNotificationChime();
             pushBrowserNotification('PICASSO – حوالة شام كاش جديدة', 'بانتظار مراجعة الإدارة وتأكيد الدفع');
           }
           scheduleSessionRefresh();
@@ -624,10 +693,20 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         { event: '*', schema: 'public', table: 'notifications' },
         (payload) => {
           if (payload.eventType === 'INSERT') {
-            const newRow = payload.new as { recipient_user_id?: string | null; title?: string; body?: string } | undefined;
+            const newRow = payload.new as
+              | {
+                  recipient_user_id?: string | null;
+                  target_staff_role?: string | null;
+                  title?: string;
+                  body?: string;
+                }
+              | undefined;
             if (newRow?.recipient_user_id === user.id && newRow?.title) {
               showToast(newRow.title, 'info');
+              playNotificationChime();
               pushBrowserNotification(newRow.title, newRow.body || '');
+            } else if (newRow?.target_staff_role && staffRole && newRow?.title) {
+              playNotificationChime();
             }
           }
           scheduleSessionRefresh();
@@ -640,7 +719,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         void supabase.removeChannel(sessionChannel);
       }
     };
-  }, [user?.id, staffRole, hydrateFromSupabase, showToast, pushBrowserNotification]);
+  }, [user?.id, staffRole, hydrateFromSupabase, showToast, pushBrowserNotification, playNotificationChime]);
 
   const isShamCashReady = isShamCashConfigured(shamCashSettings);
 
@@ -1927,6 +2006,29 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
+  const markAllNotificationsRead = async () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    if (isSupabaseEnabled) {
+      await markAllNotificationsReadInDb('staff', user?.id);
+    }
+    showToast('تم تعليم جميع إشعارات الإدارة كمقروءة', 'success');
+  };
+
+  const deleteNotification = async (id: string) => {
+    setNotifications((prev) => prev.filter((n) => n.id !== id));
+    if (isSupabaseEnabled) {
+      await deleteNotificationInDb(id);
+    }
+  };
+
+  const clearReadNotifications = async () => {
+    setNotifications((prev) => prev.filter((n) => !n.isRead));
+    if (isSupabaseEnabled) {
+      await clearReadNotificationsInDb('staff', user?.id);
+    }
+    showToast('تم حذف الإشعارات المقروءة', 'info');
+  };
+
   const markCustomerNotificationRead = async (id: string) => {
     setCustomerNotifications((prev) =>
       prev.map((n) => (n.id === id ? { ...n, isRead: true } : n))
@@ -1934,6 +2036,29 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (isSupabaseEnabled) {
       await markStaffNotificationReadInDb(id);
     }
+  };
+
+  const markAllCustomerNotificationsRead = async () => {
+    setCustomerNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    if (isSupabaseEnabled) {
+      await markAllNotificationsReadInDb('customer', user?.id);
+    }
+    showToast('تم تعليم جميع إشعاراتكِ كمقروءة', 'success');
+  };
+
+  const deleteCustomerNotification = async (id: string) => {
+    setCustomerNotifications((prev) => prev.filter((n) => n.id !== id));
+    if (isSupabaseEnabled) {
+      await deleteNotificationInDb(id);
+    }
+  };
+
+  const clearReadCustomerNotifications = async () => {
+    setCustomerNotifications((prev) => prev.filter((n) => !n.isRead));
+    if (isSupabaseEnabled) {
+      await clearReadNotificationsInDb('customer', user?.id);
+    }
+    showToast('تم حذف الإشعارات المقروءة', 'info');
   };
 
   const canAccessAdmin = isSupabaseEnabled
@@ -1965,8 +2090,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         auditLogs,
         stockAlerts,
         inventoryMovements,
+        notificationSoundEnabled,
+        toggleNotificationSound,
         markNotificationRead,
+        markAllNotificationsRead,
+        deleteNotification,
+        clearReadNotifications,
         markCustomerNotificationRead,
+        markAllCustomerNotificationsRead,
+        deleteCustomerNotification,
+        clearReadCustomerNotifications,
         requestBrowserNotifications,
         toasts,
         showToast,

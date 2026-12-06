@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Search, User, Heart, ShoppingBag, Menu, X, ChevronDown, Bell } from 'lucide-react';
+import { Search, User, Heart, ShoppingBag, Menu, X, ChevronDown } from 'lucide-react';
 import { PicassoLogo } from '../common/PicassoLogo';
 import { PWAInstallButton } from '../common/PWAInstallButton';
+import { NotificationCenter } from '../common/NotificationCenter';
 import { useStore } from '../../context/StoreContext';
 
 export const Navbar: React.FC = () => {
@@ -15,17 +16,18 @@ export const Navbar: React.FC = () => {
     setIsCartOpen,
     customerNotifications,
     markCustomerNotificationRead,
+    markAllCustomerNotificationsRead,
+    deleteCustomerNotification,
+    clearReadCustomerNotifications,
     requestBrowserNotifications,
   } = useStore();
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [catMenuOpen, setCatMenuOpen] = useState(false);
-  const [notifOpen, setNotifOpen] = useState(false);
   const navigate = useNavigate();
 
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
-  const unreadNotifCount = customerNotifications.filter((n) => !n.isRead).length;
   const shoeCategories = categories.filter((c) => c.group === 'shoes');
   const bagCategories = categories.filter((c) => c.group === 'bags');
 
@@ -170,78 +172,16 @@ export const Navbar: React.FC = () => {
             </button>
 
             {user && (
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setNotifOpen((prev) => !prev)}
-                  aria-label="الإشعارات"
-                  className="relative min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-[#FAF8F5] hover:text-[#D4AF37] transition-colors"
-                >
-                  <Bell className="w-5 h-5 stroke-[1.75]" />
-                  {unreadNotifCount > 0 && (
-                    <span className="absolute top-1.5 left-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#D4AF37] text-[#0A0A0C] text-[10px] font-bold flex items-center justify-center tabular-nums">
-                      {unreadNotifCount}
-                    </span>
-                  )}
-                </button>
-
-                {notifOpen && (
-                  <div className="absolute left-0 top-full mt-2 w-80 max-w-[90vw] bg-[#121216] border border-[#D4AF37]/30 rounded-2xl shadow-2xl p-4 z-50 space-y-3">
-                    <div className="flex items-center justify-between border-b border-white/[0.08] pb-2">
-                      <span className="text-xs font-bold text-[#D4AF37]">إشعاراتي</span>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => void requestBrowserNotifications()}
-                          className="text-[11px] font-medium text-[#D4AF37] hover:underline"
-                        >
-                          تفعيل تنبيهات الجهاز
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setNotifOpen(false)}
-                          aria-label="إغلاق الإشعارات"
-                          className="text-[#B5B0A6] hover:text-white"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                    {customerNotifications.length === 0 ? (
-                      <p className="text-xs text-[#7C776E] py-4 text-center">
-                        لا توجد إشعارات جديدة حالياً.
-                      </p>
-                    ) : (
-                      <div className="max-h-72 overflow-y-auto space-y-2">
-                        {customerNotifications.slice(0, 6).map((n) => (
-                          <div
-                            key={n.id}
-                            onClick={() => {
-                              void markCustomerNotificationRead(n.id);
-                              setNotifOpen(false);
-                              if (n.referenceType === 'reservation') {
-                                navigate('/account/reservations');
-                              } else {
-                                navigate('/account/orders');
-                              }
-                            }}
-                            className={`p-3 rounded-xl border cursor-pointer transition-colors ${
-                              n.isRead
-                                ? 'bg-[#19191F]/50 border-white/[0.05] text-[#B5B0A6]'
-                                : 'bg-[#D4AF37]/10 border-[#D4AF37]/30 text-[#FAF8F5]'
-                            }`}
-                          >
-                            <p className="text-xs font-bold">{n.title}</p>
-                            <p className="text-[11px] text-[#B5B0A6] mt-0.5 leading-relaxed">
-                              {n.body}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
+              <NotificationCenter
+                mode="customer"
+                notifications={customerNotifications}
+                onMarkRead={markCustomerNotificationRead}
+                onMarkAllRead={markAllCustomerNotificationsRead}
+                onDelete={deleteCustomerNotification}
+                onClearRead={clearReadCustomerNotifications}
+                onRequestBrowserAlerts={requestBrowserNotifications}
+                archivePath="/account#notifications"
+              />
             )}
 
             <Link

@@ -33,6 +33,7 @@ import { AdminTransfersPage } from './pages/admin/AdminTransfersPage';
 import { AdminPaymentSettingsPage } from './pages/admin/AdminPaymentSettingsPage';
 import { AdminAuditLogsPage } from './pages/admin/AdminAuditLogsPage';
 import { AdminPosPage } from './pages/admin/AdminPosPage';
+import { AdminNotificationsPage } from './pages/admin/AdminNotificationsPage';
 import { PrivacyPolicyPage } from './pages/info/PrivacyPolicyPage';
 import { TermsPage } from './pages/info/TermsPage';
 import { ContactPage } from './pages/info/ContactPage';
@@ -195,6 +196,7 @@ export default function App() {
           <Route path="/admin" element={<AdminLayout />}>
             <Route index element={<AdminOverviewPage />} />
             <Route path="pos" element={<AdminPosPage />} />
+            <Route path="notifications" element={<AdminNotificationsPage />} />
             <Route path="products" element={<AdminProductsPage />} />
             <Route path="categories" element={<AdminCategoriesPage />} />
             <Route path="inventory" element={<AdminInventoryPage />} />

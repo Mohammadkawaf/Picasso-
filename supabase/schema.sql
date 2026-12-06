@@ -621,6 +621,16 @@ BEGIN
   )
   RETURNING * INTO v_res;
 
+  INSERT INTO public.notifications (target_staff_role, type, title, body, reference_type, reference_id)
+  VALUES (
+    'supervisor',
+    'new_reservation',
+    'حجز مجاني جديد (24 ساعة)',
+    'حجز رقم ' || v_res.reservation_number || ' للمنتج "' || v_variant.product_name || '" (' || v_variant.color_name || COALESCE(' · نمرة ' || v_variant.size_label, '') || ') باسم ' || trim(p_customer_name) || '.',
+    'reservation',
+    v_res.id
+  );
+
   RETURN v_res;
 END;
 $$;
@@ -973,6 +983,21 @@ BEGIN
           trim(COALESCE(v_item.color_name_snapshot, '') || COALESCE(' · ' || v_item.size_snapshot, '')),
           'طلب إلكتروني مؤكد رقم ' || v_order.order_number
         );
+
+        IF EXISTS (
+          SELECT 1 FROM public.product_variants
+          WHERE id = v_item.variant_id AND (stock_quantity - reserved_quantity) <= 2
+        ) THEN
+          INSERT INTO public.notifications (target_staff_role, type, title, body, reference_type, reference_id)
+          VALUES (
+            'supervisor',
+            'low_stock',
+            'تنبيه انخفاض المخزون',
+            'انخفض المخزون المتاح للمنتج "' || COALESCE(v_item.product_name_snapshot, '') || '" (' || COALESCE(v_item.color_name_snapshot, '') || COALESCE(' · نمرة ' || v_item.size_snapshot, '') || ') إلى قطعتين أو أقل.',
+            'product',
+            v_item.product_id
+          );
+        END IF;
       END IF;
     END LOOP;
 
@@ -1071,6 +1096,30 @@ BEGIN
   WHERE id = p_order_id
   RETURNING * INTO v_order;
 
+  IF p_new_status IS DISTINCT FROM v_old_status AND p_new_status IN ('confirmed', 'shipping', 'delivered', 'cancelled') THEN
+    INSERT INTO public.notifications (recipient_user_id, type, title, body, reference_type, reference_id)
+    VALUES (
+      v_order.user_id,
+      'order_status_' || p_new_status::text,
+      CASE p_new_status
+        WHEN 'confirmed' THEN 'تم تأكيد طلبكِ'
+        WHEN 'shipping' THEN 'طلبكِ قيد التجهيز والشحن'
+        WHEN 'delivered' THEN 'تم تسليم طلبكِ بنجاح'
+        WHEN 'cancelled' THEN 'تم إلغاء الطلب'
+        ELSE 'تحديث حالة الطلب'
+      END,
+      CASE p_new_status
+        WHEN 'confirmed' THEN 'الطلب رقم ' || v_order.order_number || ' مؤكد وجاري تجهيزه لكِ في PICASSO.'
+        WHEN 'shipping' THEN 'الطلب رقم ' || v_order.order_number || ' قيد التجهيز والشحن الآن.'
+        WHEN 'delivered' THEN 'شكراً لتسوقكِ من PICASSO! تم تسليم الطلب رقم ' || v_order.order_number || '.'
+        WHEN 'cancelled' THEN 'تم إلغاء الطلب رقم ' || v_order.order_number || ' من قِبل الإدارة.'
+        ELSE 'تم تحديث حالة الطلب رقم ' || v_order.order_number || '.'
+      END,
+      'order',
+      v_order.id
+    );
+  END IF;
+
   INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, old_data, new_data)
   VALUES (
     v_uid, v_role, 'update_order_status', 'order', v_order.id::text,
@@ -1127,6 +1176,30 @@ BEGIN
     released_at = CASE WHEN p_new_status IN ('cancelled', 'expired', 'completed') THEN now() ELSE released_at END
   WHERE id = p_reservation_id
   RETURNING * INTO v_res;
+
+  IF p_new_status IS DISTINCT FROM v_old_status AND p_new_status IN ('ready_for_pickup', 'completed', 'cancelled', 'expired') THEN
+    INSERT INTO public.notifications (recipient_user_id, type, title, body, reference_type, reference_id)
+    VALUES (
+      v_res.user_id,
+      'reservation_status_' || p_new_status::text,
+      CASE p_new_status
+        WHEN 'ready_for_pickup' THEN 'حجزكِ جاهز للاستلام في المتجر'
+        WHEN 'completed' THEN 'تم إتمام استلام حجزكِ'
+        WHEN 'cancelled' THEN 'تم إلغاء الحجز'
+        WHEN 'expired' THEN 'انتهت مهلة الحجز المجاني'
+        ELSE 'تحديث حالة الحجز'
+      END,
+      CASE p_new_status
+        WHEN 'ready_for_pickup' THEN 'الحجز رقم ' || v_res.reservation_number || ' جاهز لكِ في متجر بيكاسو.'
+        WHEN 'completed' THEN 'تم تسليم القطعة المحجوزة رقم ' || v_res.reservation_number || ' بنجاح.'
+        WHEN 'cancelled' THEN 'تم إلغاء الحجز رقم ' || v_res.reservation_number || ' وإعادة القطعة للمخزون.'
+        WHEN 'expired' THEN 'انتهت مهلة الـ 24 ساعة للحجز رقم ' || v_res.reservation_number || '.'
+        ELSE 'تم تحديث حالة الحجز رقم ' || v_res.reservation_number || '.'
+      END,
+      'reservation',
+      v_res.id
+    );
+  END IF;
 
   INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, old_data, new_data)
   VALUES (
@@ -1634,6 +1707,31 @@ BEGIN
       END IF;
     END IF;
 
+    IF (v_updated.stock_quantity - v_updated.reserved_quantity) > 0 THEN
+      INSERT INTO public.notifications (recipient_user_id, type, title, body, reference_type, reference_id)
+      SELECT DISTINCT
+        sa.user_id,
+        'restock_alert',
+        'توفّر المنتج المطلوب من جديد',
+        'أصبح "' || v_product.name || '" متوفراً الآن بلون ' || v_color_name ||
+          COALESCE(' ونمرة ' || v_clean_size, '') || '.',
+        'product',
+        p_product_id
+      FROM public.stock_alerts sa
+      WHERE sa.product_id = p_product_id
+        AND sa.status = 'waiting'
+        AND sa.user_id IS NOT NULL
+        AND (sa.color_id IS NULL OR sa.color_id = v_color_id)
+        AND (sa.size_label = '' OR sa.size_label = COALESCE(v_clean_size, ''));
+
+      UPDATE public.stock_alerts sa
+      SET status = 'notified'
+      WHERE sa.product_id = p_product_id
+        AND sa.status = 'waiting'
+        AND (sa.color_id IS NULL OR sa.color_id = v_color_id)
+        AND (sa.size_label = '' OR sa.size_label = COALESCE(v_clean_size, ''));
+    END IF;
+
     v_count := v_count + 1;
   END LOOP;
 
@@ -2019,6 +2117,18 @@ BEGIN
     'بيع مباشر في المحل — فاتورة ' || v_order.order_number
   );
 
+  IF (v_variant.stock_quantity - v_qty - v_variant.reserved_quantity) <= 2 THEN
+    INSERT INTO public.notifications (target_staff_role, type, title, body, reference_type, reference_id)
+    VALUES (
+      'supervisor',
+      'low_stock',
+      'تنبيه انخفاض المخزون',
+      'بعد البيع بالمحل، بقي من "' || v_variant.product_name || '" (' || v_variant.color_name || COALESCE(' · نمرة ' || v_variant.size_label, '') || ') عدد ' || GREATEST(0, v_variant.stock_quantity - v_qty - v_variant.reserved_quantity)::text || ' قطعة.',
+      'product',
+      v_variant.product_id
+    );
+  END IF;
+
   INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, new_data)
   VALUES (
     v_uid, v_role, 'in_store_sale', 'order', v_order.id::text,
@@ -2028,6 +2138,66 @@ BEGIN
   RETURN v_order;
 END;
 $$;
+
+-- تعليم جميع الإشعارات كمقروءة (للعميلة أو الإدارة)
+CREATE OR REPLACE FUNCTION public.mark_all_notifications_read(p_scope text DEFAULT 'customer')
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'Authentication required';
+  END IF;
+
+  IF p_scope = 'staff' THEN
+    IF NOT public.is_active_staff() THEN
+      RAISE EXCEPTION 'Staff permission required';
+    END IF;
+    UPDATE public.notifications
+    SET is_read = true
+    WHERE target_staff_role IS NOT NULL AND is_read = false;
+  ELSE
+    UPDATE public.notifications
+    SET is_read = true
+    WHERE recipient_user_id = v_uid AND target_staff_role IS NULL AND is_read = false;
+  END IF;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.mark_all_notifications_read(text) TO authenticated;
+
+-- حذف الإشعارات المقروءة اختيارياً من السجل
+CREATE OR REPLACE FUNCTION public.clear_read_notifications(p_scope text DEFAULT 'customer')
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'Authentication required';
+  END IF;
+
+  IF p_scope = 'staff' THEN
+    IF NOT public.is_active_staff() THEN
+      RAISE EXCEPTION 'Staff permission required';
+    END IF;
+    DELETE FROM public.notifications
+    WHERE target_staff_role IS NOT NULL AND is_read = true;
+  ELSE
+    DELETE FROM public.notifications
+    WHERE recipient_user_id = v_uid AND target_staff_role IS NULL AND is_read = true;
+  END IF;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.clear_read_notifications(text) TO authenticated;
 
 -- إنشاء منتج كامل بمصفوفة ألوان × مقاسات وصور متعددة في خطوة واحدة (30 ثانية)
 CREATE OR REPLACE FUNCTION public.admin_create_product_matrix(
@@ -2334,6 +2504,13 @@ CREATE POLICY "notifications_mark_read_own" ON public.notifications
     OR (target_staff_role IS NOT NULL AND public.is_active_staff())
   )
   WITH CHECK (
+    recipient_user_id = auth.uid()
+    OR (target_staff_role IS NOT NULL AND public.is_active_staff())
+  );
+
+DROP POLICY IF EXISTS "notifications_delete_own" ON public.notifications;
+CREATE POLICY "notifications_delete_own" ON public.notifications
+  FOR DELETE USING (
     recipient_user_id = auth.uid()
     OR (target_staff_role IS NOT NULL AND public.is_active_staff())
   );
