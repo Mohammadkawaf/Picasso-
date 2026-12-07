@@ -44,15 +44,15 @@ export const Navbar: React.FC = () => {
 
   return (
     <>
-      <header className="sticky top-0 z-40 h-13 md:h-16 bg-[#0A0A0C]/92 backdrop-blur-md border-b border-white/[0.08]">
-        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-40 h-14 md:h-16 bg-[#0A0A0C]/92 backdrop-blur-md border-b border-white/[0.08] overflow-x-clip">
+        <div className="max-w-7xl mx-auto h-full px-2.5 sm:px-6 lg:px-8 flex items-center justify-between gap-1.5 sm:gap-4">
           {/* Mobile Menu Trigger + Brand Wordmark */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 min-w-0 shrink-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="فتح قائمة التصنيفات"
-              className="md:hidden min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center text-[#FAF8F5] hover:text-[#D4AF37] transition-colors"
+              className="md:hidden h-10 w-8 min-[360px]:w-9 sm:min-h-[44px] sm:min-w-[44px] flex items-center justify-center rounded-lg text-[#FAF8F5] hover:text-[#D4AF37] transition-colors"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -157,7 +157,7 @@ export const Navbar: React.FC = () => {
           </nav>
 
           {/* Action Icons Zone */}
-          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
             <div className="hidden lg:block">
               <PWAInstallButton variant="compact" />
             </div>
@@ -166,9 +166,9 @@ export const Navbar: React.FC = () => {
               type="button"
               onClick={() => setSearchOpen((prev) => !prev)}
               aria-label="بحث في المتجر"
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-[#FAF8F5] hover:text-[#D4AF37] transition-colors"
+              className="h-10 w-8 min-[360px]:w-9 sm:min-h-[44px] sm:min-w-[44px] flex items-center justify-center rounded-lg text-[#FAF8F5] hover:text-[#D4AF37] transition-colors"
             >
-              <Search className="w-5 h-5 stroke-[1.75]" />
+              <Search className="w-[18px] h-[18px] sm:w-5 sm:h-5 stroke-[1.75]" />
             </button>
 
             {user && (
@@ -187,19 +187,19 @@ export const Navbar: React.FC = () => {
             <Link
               to={user ? '/account' : '/login'}
               aria-label={user ? 'حسابي الشخصي' : 'تسجيل الدخول'}
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-[#FAF8F5] hover:text-[#D4AF37] transition-colors"
+              className="h-10 w-8 min-[360px]:w-9 sm:min-h-[44px] sm:min-w-[44px] flex items-center justify-center rounded-lg text-[#FAF8F5] hover:text-[#D4AF37] transition-colors"
             >
-              <User className="w-5 h-5 stroke-[1.75]" />
+              <User className="w-[18px] h-[18px] sm:w-5 sm:h-5 stroke-[1.75]" />
             </Link>
 
             <Link
               to="/favorites"
               aria-label="المفضلة"
-              className="relative min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-[#FAF8F5] hover:text-[#D4AF37] transition-colors"
+              className="relative h-10 w-8 min-[360px]:w-9 sm:min-h-[44px] sm:min-w-[44px] flex items-center justify-center rounded-lg text-[#FAF8F5] hover:text-[#D4AF37] transition-colors"
             >
-              <Heart className="w-5 h-5 stroke-[1.75]" />
+              <Heart className="w-[18px] h-[18px] sm:w-5 sm:h-5 stroke-[1.75]" />
               {favorites.length > 0 && (
-                <span className="absolute top-1.5 left-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#D4AF37] text-[#0A0A0C] text-[10px] font-bold flex items-center justify-center tabular-nums">
+                <span className="absolute top-1 left-0.5 sm:top-1.5 sm:left-1.5 min-w-[16px] sm:min-w-[18px] h-[16px] sm:h-[18px] px-1 rounded-full bg-[#D4AF37] text-[#0A0A0C] text-[9px] sm:text-[10px] font-bold flex items-center justify-center tabular-nums">
                   {favorites.length}
                 </span>
               )}
@@ -209,11 +209,11 @@ export const Navbar: React.FC = () => {
               type="button"
               onClick={() => setIsCartOpen(true)}
               aria-label="سلة المشتريات"
-              className="relative min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-[#FAF8F5] hover:text-[#D4AF37] transition-colors"
+              className="relative h-10 w-8 min-[360px]:w-9 sm:min-h-[44px] sm:min-w-[44px] flex items-center justify-center rounded-lg text-[#FAF8F5] hover:text-[#D4AF37] transition-colors"
             >
-              <ShoppingBag className="w-5 h-5 stroke-[1.75]" />
+              <ShoppingBag className="w-[18px] h-[18px] sm:w-5 sm:h-5 stroke-[1.75]" />
               {cartCount > 0 && (
-                <span className="absolute top-1.5 left-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#D4AF37] text-[#0A0A0C] text-[10px] font-bold flex items-center justify-center tabular-nums">
+                <span className="absolute top-1 left-0.5 sm:top-1.5 sm:left-1.5 min-w-[16px] sm:min-w-[18px] h-[16px] sm:h-[18px] px-1 rounded-full bg-[#D4AF37] text-[#0A0A0C] text-[9px] sm:text-[10px] font-bold flex items-center justify-center tabular-nums">
                   {cartCount}
                 </span>
               )}

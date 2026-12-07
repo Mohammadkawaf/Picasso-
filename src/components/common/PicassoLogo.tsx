@@ -13,8 +13,8 @@ export const PicassoLogo: React.FC<PicassoLogoProps> = ({
     size === 'lg'
       ? 'text-2xl sm:text-3xl tracking-[0.26em]'
       : size === 'sm'
-      ? 'text-lg tracking-[0.22em]'
-      : 'text-xl sm:text-2xl tracking-[0.24em]';
+      ? 'text-base sm:text-lg tracking-[0.16em] sm:tracking-[0.22em]'
+      : 'text-base sm:text-xl md:text-2xl tracking-[0.14em] sm:tracking-[0.24em]';
 
   if (!showArabic) {
     return (

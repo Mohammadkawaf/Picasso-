@@ -158,14 +158,20 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
         className={`relative flex items-center justify-center rounded-xl transition-colors ${
           mode === 'staff'
             ? 'min-h-[38px] min-w-[38px] bg-[#16161B] border border-white/10 text-[#FAF8F5] hover:border-[#D4AF37]/50'
-            : 'min-h-[44px] min-w-[44px] text-[#FAF8F5] hover:text-[#D4AF37]'
+            : 'h-10 w-8 min-[360px]:w-9 sm:min-h-[44px] sm:min-w-[44px] text-[#FAF8F5] hover:text-[#D4AF37]'
         }`}
       >
-        <Bell className={mode === 'staff' ? 'w-4 h-4 text-[#D4AF37]' : 'w-5 h-5 stroke-[1.75]'} />
+        <Bell
+          className={
+            mode === 'staff'
+              ? 'w-4 h-4 text-[#D4AF37]'
+              : 'w-[18px] h-[18px] sm:w-5 sm:h-5 stroke-[1.75]'
+          }
+        />
         {unreadCount > 0 && (
           <span
-            className={`absolute min-w-[18px] h-[18px] px-1 rounded-full bg-[#D4AF37] text-[#0A0A0C] text-[10px] font-bold flex items-center justify-center tabular-nums ${
-              mode === 'staff' ? '-top-1 -left-1' : 'top-1.5 left-1.5'
+            className={`absolute min-w-[16px] sm:min-w-[18px] h-[16px] sm:h-[18px] px-1 rounded-full bg-[#D4AF37] text-[#0A0A0C] text-[9px] sm:text-[10px] font-bold flex items-center justify-center tabular-nums ${
+              mode === 'staff' ? '-top-1 -left-1' : 'top-1 left-0.5 sm:top-1.5 sm:left-1.5'
             }`}
           >
             {unreadCount > 99 ? '99+' : unreadCount}
