@@ -12,6 +12,7 @@ import {
   Grid3X3,
   Ruler,
   Save,
+  Sparkles,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { AdminRole, Product } from '../../types';
@@ -19,6 +20,7 @@ import { formatSYP } from '../../utils/currency';
 import { SHOE_SIZES } from '../../data/categories';
 import { SafeImage } from '../../components/common/SafeImage';
 import { compressImageFile } from '../../utils/imageCompression';
+import { PhotoStudioModal } from '../../components/admin/PhotoStudioModal';
 
 const COLOR_PRESETS = [
   { name: 'أسود ملكي', hex: '#141416' },
@@ -95,6 +97,13 @@ export const AdminProductsPage: React.FC = () => {
   const [newColorHex, setNewColorHex] = useState('#D4AF37');
   const [newColorImage, setNewColorImage] = useState('');
   const [newColorInitialStock, setNewColorInitialStock] = useState('5');
+
+  const [studioContext, setStudioContext] = useState<{
+    mode: 'builder_new' | 'builder_replace' | 'edit_extra' | 'edit_gallery_add';
+    initialUrl?: string;
+    builderIndex?: number;
+    colorId?: string | null;
+  } | null>(null);
 
   const canManageProducts = role === 'manager' || role === 'supervisor';
   const canEditProduct = canManageProducts;
@@ -629,6 +638,15 @@ export const AdminProductsPage: React.FC = () => {
                 <span>إضافة صورة أو أكثر</span>
               </label>
 
+              <button
+                type="button"
+                onClick={() => setStudioContext({ mode: 'builder_new' })}
+                className="flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/45 text-xs font-bold text-[#D4AF37] hover:bg-[#D4AF37] hover:text-[#0A0A0C] transition-colors"
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>استوديو تحسين صورة (مجاني)</span>
+              </button>
+
               {previewImages.map((imgItem, idx) => (
                 <div
                   key={`${idx}-${imgItem.url.slice(0, 14)}`}
@@ -645,6 +663,21 @@ export const AdminProductsPage: React.FC = () => {
                         رئيسية
                       </span>
                     )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setStudioContext({
+                          mode: 'builder_replace',
+                          initialUrl: imgItem.url,
+                          builderIndex: idx,
+                        })
+                      }
+                      title="تحسين وعزل الخلفية في الاستوديو"
+                      aria-label={`تحسين الصورة ${idx + 1}`}
+                      className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/80 text-[#D4AF37] hover:bg-[#D4AF37] hover:text-[#0A0A0C] flex items-center justify-center"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                    </button>
                     <button
                       type="button"
                       onClick={() =>
@@ -1238,6 +1271,21 @@ export const AdminProductsPage: React.FC = () => {
                           >
                             {rec.isPrimary ? 'رئيسية' : 'تعيين رئيسية'}
                           </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setStudioContext({
+                                mode: 'edit_gallery_add',
+                                initialUrl: rec.url,
+                                colorId: rec.colorId ?? null,
+                              })
+                            }
+                            title="تنظيف وتحسين الصورة في الاستوديو"
+                            aria-label={`تحسين الصورة ${idx + 1} في الاستوديو`}
+                            className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/80 text-[#D4AF37] hover:bg-[#D4AF37] hover:text-[#0A0A0C] flex items-center justify-center"
+                          >
+                            <Sparkles className="w-3 h-3" />
+                          </button>
                           {liveEditingProduct.imageRecords!.length > 1 && (
                             <button
                               type="button"
@@ -1299,6 +1347,20 @@ export const AdminProductsPage: React.FC = () => {
                     <ImagePlus className="w-3.5 h-3.5 text-[#D4AF37]" />
                     <span>{extraImageUrl ? 'تم اختيار صورة' : 'اختيار صورة'}</span>
                   </label>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setStudioContext({
+                        mode: 'edit_extra',
+                        initialUrl: extraImageUrl || undefined,
+                      })
+                    }
+                    className="min-h-[38px] px-3 rounded-lg bg-[#D4AF37]/15 border border-[#D4AF37]/40 text-xs font-semibold text-[#D4AF37] inline-flex items-center gap-1.5 hover:bg-[#D4AF37] hover:text-[#0A0A0C] transition-colors"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>استوديو تحسين</span>
+                  </button>
 
                   <select
                     value={extraImageColorId}
@@ -1502,6 +1564,40 @@ export const AdminProductsPage: React.FC = () => {
           </table>
         </div>
       </div>
+
+      {/* Free In-Browser Photo Studio Modal (Before/After Preview + BG Removal + Lighting) */}
+      <PhotoStudioModal
+        isOpen={Boolean(studioContext)}
+        initialImageUrl={studioContext?.initialUrl}
+        onClose={() => setStudioContext(null)}
+        onApply={async (finalDataUrl) => {
+          if (!studioContext) return;
+          if (studioContext.mode === 'builder_new') {
+            setPreviewImages((prev) => [...prev, { url: finalDataUrl, colorIndex: null }]);
+            showToast('تمت إضافة الصورة المحسّنة إلى قائمة المعاينة بنجاح', 'success');
+          } else if (
+            studioContext.mode === 'builder_replace' &&
+            studioContext.builderIndex !== undefined
+          ) {
+            const targetIdx = studioContext.builderIndex;
+            setPreviewImages((prev) =>
+              prev.map((item, i) => (i === targetIdx ? { ...item, url: finalDataUrl } : item))
+            );
+            showToast('تم تحديث الصورة بالنسخة المحسّنة بنجاح', 'success');
+          } else if (studioContext.mode === 'edit_extra') {
+            setExtraImageUrl(finalDataUrl);
+            showToast('تم تجهيز الصورة المحسّنة — يمكنك اختيار اللون ثم الضغط على إضافة للمعرض', 'success');
+          } else if (studioContext.mode === 'edit_gallery_add' && liveEditingProduct) {
+            await addProductImage({
+              productId: liveEditingProduct.id,
+              imageUrl: finalDataUrl,
+              colorId: studioContext.colorId || null,
+              isPrimary: false,
+            });
+          }
+          setStudioContext(null);
+        }}
+      />
     </div>
   );
 };
