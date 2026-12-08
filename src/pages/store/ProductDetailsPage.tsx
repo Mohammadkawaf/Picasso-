@@ -69,25 +69,22 @@ export const ProductDetailsPage: React.FC = () => {
 
   useEffect(() => {
     setZoomScale(1);
+    setSelectedColor(null);
     setSelectedSize('');
     setSelectionError('');
     setIsSizeGuideOpen(false);
     setAlertSubmitted(false);
     setAlertSize('');
 
-    if (product && product.colors.length > 0) {
-      const firstAvailable =
-        product.colors.find((c) => getColorAvailableStock(product, c.id) > 0) || product.colors[0];
-      setSelectedColor(firstAvailable);
-      const colorImageUrl =
-        firstAvailable.imageUrl ||
-        product.imageRecords?.find((img) => img.colorId === firstAvailable.id)?.url;
-      const matchedIdx = colorImageUrl
-        ? product.images.findIndex((u) => u === colorImageUrl)
-        : -1;
+    if (product) {
+      const records = product.imageRecords || [];
+      const primaryGeneral = records.find((img) => img.isPrimary && !img.colorId);
+      const anyGeneral = records.find((img) => !img.colorId);
+      const anyPrimary = records.find((img) => img.isPrimary);
+      const targetUrl = primaryGeneral?.url || anyGeneral?.url || anyPrimary?.url;
+      const matchedIdx = targetUrl ? product.images.findIndex((u) => u === targetUrl) : -1;
       setActiveImgIdx(matchedIdx >= 0 ? matchedIdx : 0);
     } else {
-      setSelectedColor(null);
       setActiveImgIdx(0);
     }
   }, [id, product?.id]);
@@ -120,10 +117,8 @@ export const ProductDetailsPage: React.FC = () => {
     Boolean(product.sizes && product.sizes.length > 0) ||
     Boolean(product.variants?.some((v) => Boolean(v.sizeLabel)));
 
-  const activeColor = selectedColor || product.colors[0] || null;
-  const availableSizesForColor = activeColor
-    ? getAvailableSizesForColor(product, activeColor.id)
-    : [];
+  const activeColor = selectedColor;
+  const availableSizesForColor = getAvailableSizesForColor(product, activeColor?.id || null);
 
   const baselineSizes = Array.from(
     new Set([
@@ -132,9 +127,10 @@ export const ProductDetailsPage: React.FC = () => {
     ])
   ).sort((a, b) => Number(a) - Number(b) || a.localeCompare(b));
 
-  const missingSizesForColor = requiresSize
-    ? baselineSizes.filter((s) => !availableSizesForColor.includes(s))
-    : [];
+  const missingSizesForColor =
+    requiresSize && activeColor
+      ? baselineSizes.filter((s) => !availableSizesForColor.includes(s))
+      : [];
 
   const colorStock = activeColor
     ? getColorAvailableStock(product, activeColor.id)
@@ -143,13 +139,15 @@ export const ProductDetailsPage: React.FC = () => {
     ? selectedSize
       ? getColorAvailableStock(product, activeColor.id, selectedSize)
       : colorStock
-    : product.stock;
+    : selectedSize && product.sizeStock
+      ? Math.max(0, product.sizeStock[selectedSize] ?? 0)
+      : product.stock;
 
   const discount = calculateDiscountPercent(product.price, product.oldPrice);
   const fav = isFavorite(product.id);
   const inStock = product.stock > 0;
   const showStockAlertBox =
-    !inStock || colorStock <= 0 || missingSizesForColor.length > 0;
+    !inStock || (activeColor ? colorStock <= 0 || missingSizesForColor.length > 0 : false);
 
   const handleTouchStart = (e: React.TouchEvent) => {
     touchStartX.current = e.touches[0].clientX;
@@ -414,17 +412,22 @@ export const ProductDetailsPage: React.FC = () => {
               <>
                 <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                 <span className="text-emerald-300 font-medium tabular-nums">
-                  {selectedSize
-                    ? `متوفر ${displayedStock} قطعة من مقاس ${selectedSize} (${activeColor?.name})`
-                    : `متوفر للون ${activeColor?.name || ''} (${displayedStock} قطعة)`}
+                  {activeColor
+                    ? selectedSize
+                      ? `متوفر ${displayedStock} قطعة من مقاس ${selectedSize} (${activeColor.name})`
+                      : `متوفر للون ${activeColor.name} (${displayedStock} قطعة)`
+                    : `متوفر (${displayedStock} قطعة) — اختاري اللون لعرض التفاصيل`}
                 </span>
               </>
             ) : displayedStock > 0 ? (
               <>
                 <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
                 <span className="text-amber-300 font-medium tabular-nums">
-                  كمية محدودة — متبقي {displayedStock} قطع للون {activeColor?.name}
-                  {selectedSize ? ` (مقاس ${selectedSize})` : ''}
+                  {activeColor
+                    ? `كمية محدودة — متبقي ${displayedStock} قطع للون ${activeColor.name}${
+                        selectedSize ? ` (مقاس ${selectedSize})` : ''
+                      }`
+                    : `كمية محدودة — متبقي ${displayedStock} قطع (اختاري اللون للتفاصيل)`}
                 </span>
               </>
             ) : (
@@ -472,8 +475,8 @@ export const ProductDetailsPage: React.FC = () => {
                         setSelectedSize('');
                       }
                       const colorImageUrl =
-                        color.imageUrl ||
-                        product.imageRecords?.find((img) => img.colorId === color.id)?.url;
+                        product.imageRecords?.find((img) => img.colorId === color.id)?.url ||
+                        color.imageUrl;
                       if (colorImageUrl) {
                         const matchedIdx = product.images.findIndex((u) => u === colorImageUrl);
                         if (matchedIdx >= 0) {
@@ -550,12 +553,16 @@ export const ProductDetailsPage: React.FC = () => {
                     })}
                   </div>
                   <p className="text-[11px] text-[#B5B0A6]">
-                    يتم عرض النمر المتوفرة حصراً للون المختار ({activeColor?.name}) — القالب نظامي.
+                    {activeColor
+                      ? `يتم عرض النمر المتوفرة حصراً للون المختار (${activeColor.name}) — القالب نظامي.`
+                      : 'اختاري اللون أعلاه لتحديد النمرة المتوفرة له بدقة — القالب نظامي.'}
                   </p>
                 </>
               ) : (
                 <div className="p-3 rounded-xl bg-[#0E0E12] border border-white/[0.08] text-xs text-amber-300">
-                  لا توجد نمر متوفرة حالياً للون {activeColor?.name} — يمكنكِ اختيار لون آخر من الأعلى أو تفعيل تنبيه التوفر بالأسفل.
+                  {activeColor
+                    ? `لا توجد نمر متوفرة حالياً للون ${activeColor.name} — يمكنكِ اختيار لون آخر من الأعلى أو تفعيل تنبيه التوفر بالأسفل.`
+                    : 'لا توجد نمر متوفرة حالياً لهذا المنتج — يمكنكِ تفعيل تنبيه التوفر بالأسفل.'}
                 </div>
               )}
             </div>
@@ -636,7 +643,11 @@ export const ProductDetailsPage: React.FC = () => {
                         onChange={(e) => setAlertSize(e.target.value)}
                         className="h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-xs text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
                       >
-                        <option value="">أي نمرة غير متوفرة ({activeColor?.name})</option>
+                        <option value="">
+                          {activeColor
+                            ? `أي نمرة غير متوفرة (${activeColor.name})`
+                            : 'أي نمرة غير متوفرة'}
+                        </option>
                         {missingSizesForColor.map((sz) => (
                           <option key={sz} value={sz}>
                             نمرة {sz}

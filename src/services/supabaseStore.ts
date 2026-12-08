@@ -1202,6 +1202,50 @@ export async function deleteProductImageInDb(imageId: string): Promise<void> {
   if (error) throw new Error(error.message);
 }
 
+export async function updateProductImageMetaInDb(payload: {
+  imageId: string;
+  productId: string;
+  colorId: string | null;
+  isPrimary?: boolean;
+}): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { error } = await supabase.rpc('admin_update_product_image_meta', {
+    p_image_id: payload.imageId,
+    p_color_id: payload.colorId,
+    p_is_primary: payload.isPrimary ?? null,
+  });
+  if (!error) return;
+
+  const isMissingRpc =
+    error.code === 'PGRST202' ||
+    /could not find the function|schema cache|does not exist/i.test(error.message || '');
+  if (!isMissingRpc) {
+    throw new Error(error.message);
+  }
+
+  if (payload.isPrimary) {
+    const { error: resetErr } = await supabase
+      .from('product_images')
+      .update({ is_primary: false })
+      .eq('product_id', payload.productId)
+      .neq('id', payload.imageId);
+    if (resetErr) throw new Error(resetErr.message);
+  }
+
+  const updateBody: { color_id: string | null; is_primary?: boolean } = {
+    color_id: payload.colorId,
+  };
+  if (payload.isPrimary !== undefined) {
+    updateBody.is_primary = payload.isPrimary;
+  }
+
+  const { error: updErr } = await supabase
+    .from('product_images')
+    .update(updateBody)
+    .eq('id', payload.imageId);
+  if (updErr) throw new Error(updErr.message);
+}
+
 export async function deleteProductInDb(productId: string): Promise<void> {
   if (!supabase) throw new Error('Supabase غير مهيأ');
   const { error } = await supabase.from('products').delete().eq('id', productId);
@@ -1460,22 +1504,34 @@ export async function toggleStaffActiveInDb(id: string, nextActive: boolean): Pr
 export async function createProductMatrixInDb(input: ProductMatrixInput): Promise<void> {
   if (!supabase) throw new Error('Supabase غير مهيأ');
 
-  const uploadedImages: Array<{ public_url: string; storage_path: string; is_primary: boolean }> = [];
+  const uploadedImages: Array<{
+    public_url: string;
+    storage_path: string;
+    is_primary: boolean;
+    color_index: number | null;
+  }> = [];
   for (let i = 0; i < input.images.length; i += 1) {
     const raw = input.images[i];
     if (!raw) continue;
+    const rawColorIdx = input.imageColorIndices?.[i];
+    const colorIndex =
+      typeof rawColorIdx === 'number' && Number.isInteger(rawColorIdx) && rawColorIdx >= 0
+        ? rawColorIdx
+        : null;
     if (raw.startsWith('data:')) {
       const uploaded = await uploadDataUrlToBucket('product-images', 'catalog', raw);
       uploadedImages.push({
         public_url: uploaded.publicUrl,
         storage_path: uploaded.storagePath,
         is_primary: i === 0,
+        color_index: colorIndex,
       });
     } else {
       uploadedImages.push({
         public_url: raw,
         storage_path: '',
         is_primary: i === 0,
+        color_index: colorIndex,
       });
     }
   }

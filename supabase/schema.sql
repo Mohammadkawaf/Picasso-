@@ -1924,6 +1924,52 @@ BEGIN
 END;
 $$;
 
+-- تعديل ربط الصورة باللون أو تعيينها كصورة رئيسية
+CREATE OR REPLACE FUNCTION public.admin_update_product_image_meta(
+  p_image_id uuid,
+  p_color_id uuid DEFAULT NULL,
+  p_is_primary boolean DEFAULT NULL
+)
+RETURNS public.product_images
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_img public.product_images;
+BEGIN
+  IF NOT public.is_active_staff() THEN
+    RAISE EXCEPTION 'Staff permission required';
+  END IF;
+
+  SELECT * INTO v_img FROM public.product_images WHERE id = p_image_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Product image not found';
+  END IF;
+
+  IF COALESCE(p_is_primary, false) THEN
+    UPDATE public.product_images
+    SET is_primary = false
+    WHERE product_id = v_img.product_id AND id <> p_image_id;
+  END IF;
+
+  UPDATE public.product_images
+  SET
+    color_id = p_color_id,
+    is_primary = COALESCE(p_is_primary, is_primary)
+  WHERE id = p_image_id
+  RETURNING * INTO v_img;
+
+  RETURN v_img;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.admin_add_product_color(uuid, text, text, text, text, integer) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_add_product_image(uuid, text, text, uuid, boolean) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_delete_product_image(uuid) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_update_product_image_meta(uuid, uuid, boolean) TO authenticated;
+
+
 -- البحث الآمن عن بريد الحساب انطلاقاً من رقم الهاتف لتسجيل الدخول بالهاتف أو البريد
 CREATE OR REPLACE FUNCTION public.resolve_login_email(p_identifier text)
 RETURNS text
@@ -2259,6 +2305,7 @@ DECLARE
   v_mat_item jsonb;
   v_idx integer := 0;
   v_c_idx integer;
+  v_img_color_id uuid;
   v_qty integer;
   v_total_added integer := 0;
 BEGIN
@@ -2280,22 +2327,7 @@ BEGIN
   )
   RETURNING * INTO v_product;
 
-  -- Images
-  v_idx := 0;
-  FOR v_img_item IN SELECT * FROM jsonb_array_elements(COALESCE(p_images, '[]'::jsonb))
-  LOOP
-    INSERT INTO public.product_images (product_id, storage_path, public_url, sort_order, is_primary)
-    VALUES (
-      v_product.id,
-      COALESCE(v_img_item->>'storage_path', ''),
-      trim(v_img_item->>'public_url'),
-      v_idx,
-      COALESCE((v_img_item->>'is_primary')::boolean, v_idx = 0)
-    );
-    v_idx := v_idx + 1;
-  END LOOP;
-
-  -- Colors
+  -- Colors (inserted first so images can optionally link to color_id)
   v_idx := 0;
   FOR v_color_item IN SELECT * FROM jsonb_array_elements(COALESCE(p_colors, '[]'::jsonb))
   LOOP
@@ -2317,6 +2349,31 @@ BEGIN
     RETURNING id INTO v_color_id;
     v_color_ids := array_append(v_color_ids, v_color_id);
   END IF;
+
+  -- Images
+  v_idx := 0;
+  FOR v_img_item IN SELECT * FROM jsonb_array_elements(COALESCE(p_images, '[]'::jsonb))
+  LOOP
+    v_img_color_id := NULL;
+    IF (v_img_item ? 'color_index')
+      AND NULLIF(trim(COALESCE(v_img_item->>'color_index', '')), '') IS NOT NULL THEN
+      v_c_idx := (v_img_item->>'color_index')::integer + 1;
+      IF v_c_idx >= 1 AND v_c_idx <= array_length(v_color_ids, 1) THEN
+        v_img_color_id := v_color_ids[v_c_idx];
+      END IF;
+    END IF;
+
+    INSERT INTO public.product_images (product_id, color_id, storage_path, public_url, sort_order, is_primary)
+    VALUES (
+      v_product.id,
+      v_img_color_id,
+      COALESCE(v_img_item->>'storage_path', ''),
+      trim(v_img_item->>'public_url'),
+      v_idx,
+      COALESCE((v_img_item->>'is_primary')::boolean, v_idx = 0)
+    );
+    v_idx := v_idx + 1;
+  END LOOP;
 
   -- Sizes
   IF p_sizes IS NOT NULL AND array_length(p_sizes, 1) > 0 THEN

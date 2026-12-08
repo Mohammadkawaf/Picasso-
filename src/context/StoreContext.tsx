@@ -90,6 +90,7 @@ import {
   toggleFavoriteInDb,
   toggleStaffActiveInDb,
   updateOrderStatusInDb,
+  updateProductImageMetaInDb,
   updateProductInDb,
   updateProfileInDb,
   updateReservationStatusInDb,
@@ -215,6 +216,12 @@ interface StoreContextValue {
     productId: string;
     imageUrl: string;
     colorId?: string | null;
+    isPrimary?: boolean;
+  }) => Promise<void> | void;
+  updateProductImageMeta: (payload: {
+    imageId: string;
+    productId: string;
+    colorId: string | null;
     isPrimary?: boolean;
   }) => Promise<void> | void;
   deleteProductImage: (imageId: string, productId?: string) => Promise<void> | void;
@@ -1402,11 +1409,25 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const cat = categories.find((c) => c.id === input.categoryId) || categories[0];
     const prodId = `pic-${Date.now()}`;
-    const colors: ProductColor[] = input.colors.map((c, idx) => ({
+    const baseColors = input.colors.map((c, idx) => ({
       id: `col-${prodId}-${idx}`,
       name: c.name,
       hex: c.hex,
-      imageUrl: input.images[idx] || input.images[0],
+    }));
+    const imageRecords = input.images.map((url, idx) => {
+      const linkedIdx = input.imageColorIndices?.[idx];
+      const linkedColorId =
+        typeof linkedIdx === 'number' && baseColors[linkedIdx] ? baseColors[linkedIdx].id : null;
+      return {
+        id: `img-${prodId}-${idx}`,
+        url,
+        colorId: linkedColorId,
+        isPrimary: idx === 0,
+      };
+    });
+    const colors: ProductColor[] = baseColors.map((c) => ({
+      ...c,
+      imageUrl: imageRecords.find((img) => img.colorId === c.id)?.url,
     }));
     const variants = input.matrix.map((cell, idx) => ({
       id: `var-${prodId}-${idx}`,
@@ -1430,6 +1451,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       oldPrice: input.oldPrice,
       material: input.material,
       images: input.images,
+      imageRecords,
       categoryId: cat.id,
       categorySlug: cat.slug,
       categoryName: cat.name,
@@ -1648,18 +1670,89 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     setProducts((prev) =>
-      prev.map((p) =>
-        p.id === payload.productId
-          ? {
-              ...p,
-              images: payload.isPrimary
-                ? [payload.imageUrl, ...p.images]
-                : [...p.images, payload.imageUrl],
-            }
-          : p
-      )
+      prev.map((p) => {
+        if (p.id !== payload.productId) return p;
+        const newRec = {
+          id: `img-${Date.now()}`,
+          url: payload.imageUrl,
+          colorId: payload.colorId || null,
+          isPrimary: Boolean(payload.isPrimary),
+        };
+        const baseRecords =
+          p.imageRecords && p.imageRecords.length > 0
+            ? p.imageRecords
+            : p.images.map((url, idx) => ({
+                id: `img-${p.id}-${idx}`,
+                url,
+                colorId: null,
+                isPrimary: idx === 0,
+              }));
+        const nextRecords = payload.isPrimary
+          ? [newRec, ...baseRecords.map((r) => ({ ...r, isPrimary: false }))]
+          : [...baseRecords, newRec];
+        const nextColors = p.colors.map((c) => ({
+          ...c,
+          imageUrl: nextRecords.find((r) => r.colorId === c.id)?.url || c.imageUrl,
+        }));
+        return {
+          ...p,
+          imageRecords: nextRecords,
+          images: nextRecords.map((r) => r.url),
+          colors: nextColors,
+        };
+      })
     );
     showToast('تمت إضافة الصورة للمنتج', 'success');
+  };
+
+  const updateProductImageMeta = async (payload: {
+    imageId: string;
+    productId: string;
+    colorId: string | null;
+    isPrimary?: boolean;
+  }) => {
+    if (isSupabaseEnabled) {
+      try {
+        await updateProductImageMetaInDb(payload);
+        await hydrateFromSupabase();
+        showToast(
+          payload.isPrimary ? 'تم تحديث الصورة الرئيسية وربط اللون بنجاح' : 'تم تحديث ربط الصورة باللون بنجاح',
+          'success'
+        );
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر تحديث إعدادات الصورة', 'error');
+      }
+      return;
+    }
+
+    setProducts((prev) =>
+      prev.map((p) => {
+        if (p.id !== payload.productId || !p.imageRecords) return p;
+        const updatedRecords = p.imageRecords.map((rec) => {
+          if (rec.id === payload.imageId) {
+            return {
+              ...rec,
+              colorId: payload.colorId,
+              isPrimary: payload.isPrimary !== undefined ? payload.isPrimary : rec.isPrimary,
+            };
+          }
+          return payload.isPrimary ? { ...rec, isPrimary: false } : rec;
+        });
+        const sortedRecords = [...updatedRecords].sort(
+          (a, b) => Number(Boolean(b.isPrimary)) - Number(Boolean(a.isPrimary))
+        );
+        return {
+          ...p,
+          imageRecords: sortedRecords,
+          images: sortedRecords.map((r) => r.url),
+          colors: p.colors.map((c) => ({
+            ...c,
+            imageUrl: sortedRecords.find((r) => r.colorId === c.id)?.url,
+          })),
+        };
+      })
+    );
+    showToast('تم تحديث إعدادات الصورة بنجاح', 'success');
   };
 
   const deleteProductImage = async (imageId: string, productId?: string) => {
@@ -2231,6 +2324,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         saveProductVariants,
         addProductColor,
         addProductImage,
+        updateProductImageMeta,
         deleteProductImage,
         deleteProduct,
         saveCategory,

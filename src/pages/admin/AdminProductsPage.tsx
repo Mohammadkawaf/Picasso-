@@ -41,6 +41,7 @@ export const AdminProductsPage: React.FC = () => {
     deleteProduct,
     addProductColor,
     addProductImage,
+    updateProductImageMeta,
     deleteProductImage,
     showToast,
   } = useStore();
@@ -56,7 +57,9 @@ export const AdminProductsPage: React.FC = () => {
   const [oldPrice, setOldPrice] = useState('');
   const [material, setMaterial] = useState('');
   const [description, setDescription] = useState('');
-  const [previewImages, setPreviewImages] = useState<string[]>([]);
+  const [previewImages, setPreviewImages] = useState<
+    Array<{ url: string; colorIndex: number | null }>
+  >([]);
 
   const [matrixColors, setMatrixColors] = useState<Array<{ name: string; hex: string }>>([
     { name: 'أسود ملكي', hex: '#141416' },
@@ -201,7 +204,10 @@ export const AdminProductsPage: React.FC = () => {
         ? '/src/assets/images/shoes_heels_gold_1795970662737.jpg'
         : '/src/assets/images/bags_handbag_noir_1795970665752.jpg';
 
-    const finalImages = previewImages.length > 0 ? previewImages : [fallbackImage];
+    const finalImages =
+      previewImages.length > 0 ? previewImages.map((img) => img.url) : [fallbackImage];
+    const finalImageColorIndices =
+      previewImages.length > 0 ? previewImages.map((img) => img.colorIndex) : [null];
 
     const matrixEntries: Array<{ colorIndex: number; sizeLabel?: string; stockQuantity: number }> =
       [];
@@ -233,6 +239,7 @@ export const AdminProductsPage: React.FC = () => {
         oldPrice: numericOldPrice,
         material: material.trim() || undefined,
         images: finalImages,
+        imageColorIndices: finalImageColorIndices,
         colors: matrixColors,
         sizes: matrixHasSizes ? SHOE_SIZES : undefined,
         matrix: matrixEntries,
@@ -603,9 +610,9 @@ export const AdminProductsPage: React.FC = () => {
           {/* Multi-Image Upload with WebP compression */}
           <div className="space-y-2.5">
             <label className="block text-xs font-medium text-[#B5B0A6]">
-              صور المنتج (تُضغط تلقائياً إلى WebP لتصفح فائق السرعة)
+              صور المنتج وربطها بالألوان (الصورة الأولى رئيسية عامة، ويمكن ربط أي صورة بلون محدد)
             </label>
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-start gap-3">
               <label className="flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl border border-dashed border-[#D4AF37]/45 bg-[#19191F] cursor-pointer hover:border-[#D4AF37] text-xs text-[#FAF8F5]">
                 <input
                   type="file"
@@ -613,7 +620,7 @@ export const AdminProductsPage: React.FC = () => {
                   multiple
                   onChange={(e) =>
                     handleGalleryUpload(e, (url) =>
-                      setPreviewImages((prev) => [...prev, url])
+                      setPreviewImages((prev) => [...prev, { url, colorIndex: null }])
                     )
                   }
                   className="sr-only"
@@ -622,22 +629,55 @@ export const AdminProductsPage: React.FC = () => {
                 <span>إضافة صورة أو أكثر</span>
               </label>
 
-              {previewImages.map((img, idx) => (
+              {previewImages.map((imgItem, idx) => (
                 <div
-                  key={`${idx}-${img.slice(0, 14)}`}
-                  className="relative w-16 h-12 rounded-lg overflow-hidden border border-white/10"
+                  key={`${idx}-${imgItem.url.slice(0, 14)}`}
+                  className="w-32 rounded-xl overflow-hidden border border-white/10 bg-[#19191F] p-1.5 space-y-1.5"
                 >
-                  <img src={img} alt={`معاينة ${idx + 1}`} className="w-full h-full object-cover" />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setPreviewImages((prev) => prev.filter((_, i) => i !== idx))
-                    }
-                    aria-label="حذف الصورة"
-                    className="absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-black/80 text-white flex items-center justify-center"
+                  <div className="relative w-full h-16 rounded-lg overflow-hidden">
+                    <img
+                      src={imgItem.url}
+                      alt={`معاينة ${idx + 1}`}
+                      className="w-full h-full object-cover"
+                    />
+                    {idx === 0 && (
+                      <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-[#D4AF37] text-[#0A0A0C] text-[10px] font-bold">
+                        رئيسية
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPreviewImages((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      aria-label="حذف الصورة"
+                      className="absolute top-1 left-1 w-5 h-5 rounded-full bg-black/80 text-white flex items-center justify-center"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                  <select
+                    aria-label={`ربط الصورة ${idx + 1} بلون`}
+                    value={imgItem.colorIndex === null ? '' : String(imgItem.colorIndex)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setPreviewImages((prev) =>
+                        prev.map((item, i) =>
+                          i === idx
+                            ? { ...item, colorIndex: val === '' ? null : Number(val) }
+                            : item
+                        )
+                      );
+                    }}
+                    className="w-full h-7 px-1.5 rounded-lg bg-[#121216] border border-white/10 text-[11px] text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
                   >
-                    <X className="w-3 h-3" />
-                  </button>
+                    <option value="">عام (لكل الألوان)</option>
+                    {matrixColors.map((mc, mcIdx) => (
+                      <option key={`${mc.name}-${mcIdx}`} value={String(mcIdx)}>
+                        لون: {mc.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               ))}
             </div>
@@ -679,9 +719,19 @@ export const AdminProductsPage: React.FC = () => {
                   {matrixColors.length > 1 && (
                     <button
                       type="button"
-                      onClick={() =>
-                        setMatrixColors((prev) => prev.filter((_, i) => i !== idx))
-                      }
+                      onClick={() => {
+                        setMatrixColors((prev) => prev.filter((_, i) => i !== idx));
+                        setPreviewImages((prev) =>
+                          prev.map((img) => {
+                            if (img.colorIndex === null) return img;
+                            if (img.colorIndex === idx) return { ...img, colorIndex: null };
+                            if (img.colorIndex > idx) {
+                              return { ...img, colorIndex: img.colorIndex - 1 };
+                            }
+                            return img;
+                          })
+                        );
+                      }}
                       aria-label={`إزالة لون ${c.name}`}
                       className="text-[#9C978E] hover:text-red-400"
                     >
@@ -1157,27 +1207,37 @@ export const AdminProductsPage: React.FC = () => {
                 <span>معرض صور المنتج ({liveEditingProduct.images.length})</span>
               </div>
 
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 {liveEditingProduct.imageRecords && liveEditingProduct.imageRecords.length > 0
-                  ? liveEditingProduct.imageRecords.map((rec) => {
-                      const linkedColor = liveEditingProduct.colors.find(
-                        (c) => c.id === rec.colorId
-                      );
-                      return (
-                        <div
-                          key={rec.id}
-                          className="relative rounded-lg overflow-hidden border border-white/10 bg-[#121216]"
-                        >
+                  ? liveEditingProduct.imageRecords.map((rec, idx) => (
+                      <div
+                        key={rec.id}
+                        className="rounded-xl overflow-hidden border border-white/10 bg-[#121216] p-1.5 space-y-1.5"
+                      >
+                        <div className="relative rounded-lg overflow-hidden">
                           <SafeImage
                             src={rec.url}
                             alt={liveEditingProduct.name}
-                            className="w-full h-16 object-cover"
+                            className="w-full h-20 object-cover"
                           />
-                          {linkedColor && (
-                            <span className="absolute bottom-0 inset-x-0 bg-black/75 text-[10px] text-[#FAF8F5] px-1 py-0.5 truncate text-center">
-                              {linkedColor.name}
-                            </span>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateProductImageMeta({
+                                imageId: rec.id,
+                                productId: liveEditingProduct.id,
+                                colorId: rec.colorId ?? null,
+                                isPrimary: true,
+                              })
+                            }
+                            className={`absolute bottom-1 right-1 px-1.5 py-0.5 rounded text-[10px] font-bold transition-colors ${
+                              rec.isPrimary
+                                ? 'bg-[#D4AF37] text-[#0A0A0C]'
+                                : 'bg-black/75 text-[#FAF8F5] hover:bg-[#D4AF37] hover:text-[#0A0A0C]'
+                            }`}
+                          >
+                            {rec.isPrimary ? 'رئيسية' : 'تعيين رئيسية'}
+                          </button>
                           {liveEditingProduct.imageRecords!.length > 1 && (
                             <button
                               type="button"
@@ -1191,8 +1251,27 @@ export const AdminProductsPage: React.FC = () => {
                             </button>
                           )}
                         </div>
-                      );
-                    })
+                        <select
+                          aria-label={`ربط الصورة ${idx + 1} باللون`}
+                          value={rec.colorId || ''}
+                          onChange={(e) =>
+                            updateProductImageMeta({
+                              imageId: rec.id,
+                              productId: liveEditingProduct.id,
+                              colorId: e.target.value || null,
+                            })
+                          }
+                          className="w-full h-8 px-2 rounded-lg bg-[#19191F] border border-white/10 text-[11px] text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
+                        >
+                          <option value="">عام (لكل الألوان)</option>
+                          {liveEditingProduct.colors.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              لون: {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ))
                   : liveEditingProduct.images.map((imgUrl, idx) => (
                       <div
                         key={`${idx}-${imgUrl.slice(0, 12)}`}
@@ -1201,7 +1280,7 @@ export const AdminProductsPage: React.FC = () => {
                         <SafeImage
                           src={imgUrl}
                           alt={liveEditingProduct.name}
-                          className="w-full h-16 object-cover"
+                          className="w-full h-20 object-cover"
                         />
                       </div>
                     ))}

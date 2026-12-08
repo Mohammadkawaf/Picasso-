@@ -187,6 +187,7 @@ export interface ProductMatrixInput {
   oldPrice?: number;
   material?: string;
   images: string[];
+  imageColorIndices?: Array<number | null>;
   colors: Array<{ name: string; hex: string }>;
   sizes?: string[];
   matrix: Array<{ colorIndex: number; sizeLabel?: string; stockQuantity: number }>;
