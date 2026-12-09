@@ -12,6 +12,8 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   contactPhone: '+963 11 334 8900',
   contactEmail: 'concierge@picasso-sy.com',
   whatsappNumber: '',
+  storeLatitude: null,
+  storeLongitude: null,
 };
 
 export const EMPTY_SHAMCASH_SETTINGS: ShamCashSettings = {

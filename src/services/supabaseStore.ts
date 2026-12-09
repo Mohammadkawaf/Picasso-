@@ -554,29 +554,54 @@ export async function updateShamCashSettingsInDb(
   };
 }
 
-export async function fetchStoreSettingsFromDb(): Promise<StoreSettings> {
-  if (!supabase) return DEFAULT_STORE_SETTINGS;
-  const { data, error } = await supabase
-    .from('store_settings')
-    .select(
-      'store_name, official_pickup_address, reservation_duration_hours, contact_phone, contact_email, whatsapp_number, updated_at'
-    )
-    .eq('id', 1)
-    .maybeSingle();
-
-  if (error || !data) return DEFAULT_STORE_SETTINGS;
+function mapStoreSettingsRow(data: Record<string, unknown>): StoreSettings {
+  const latRaw = data.store_latitude;
+  const lngRaw = data.store_longitude;
   return {
-    storeName: data.store_name || DEFAULT_STORE_SETTINGS.storeName,
-    officialPickupAddress:
-      data.official_pickup_address || DEFAULT_STORE_SETTINGS.officialPickupAddress,
+    storeName: String(data.store_name || DEFAULT_STORE_SETTINGS.storeName),
+    officialPickupAddress: String(
+      data.official_pickup_address || DEFAULT_STORE_SETTINGS.officialPickupAddress
+    ),
     reservationDurationHours: Number(
       data.reservation_duration_hours || DEFAULT_STORE_SETTINGS.reservationDurationHours
     ),
-    contactPhone: data.contact_phone || DEFAULT_STORE_SETTINGS.contactPhone,
-    contactEmail: data.contact_email || DEFAULT_STORE_SETTINGS.contactEmail,
-    whatsappNumber: data.whatsapp_number || '',
-    updatedAt: data.updated_at ? formatDbTimestamp(data.updated_at) : undefined,
+    contactPhone: String(data.contact_phone || DEFAULT_STORE_SETTINGS.contactPhone),
+    contactEmail: String(data.contact_email || DEFAULT_STORE_SETTINGS.contactEmail),
+    whatsappNumber: String(data.whatsapp_number || ''),
+    storeLatitude:
+      typeof latRaw === 'number' && Number.isFinite(latRaw) ? latRaw : null,
+    storeLongitude:
+      typeof lngRaw === 'number' && Number.isFinite(lngRaw) ? lngRaw : null,
+    updatedAt: data.updated_at ? formatDbTimestamp(String(data.updated_at)) : undefined,
   };
+}
+
+export async function fetchStoreSettingsFromDb(): Promise<StoreSettings> {
+  if (!supabase) return DEFAULT_STORE_SETTINGS;
+  const fullSelect =
+    'store_name, official_pickup_address, reservation_duration_hours, contact_phone, contact_email, whatsapp_number, store_latitude, store_longitude, updated_at';
+  const baseSelect =
+    'store_name, official_pickup_address, reservation_duration_hours, contact_phone, contact_email, whatsapp_number, updated_at';
+
+  const { data, error } = await supabase
+    .from('store_settings')
+    .select(fullSelect)
+    .eq('id', 1)
+    .maybeSingle();
+
+  if (!error && data) {
+    return mapStoreSettingsRow(data as Record<string, unknown>);
+  }
+
+  // Fallback if SQL migration for store_latitude / store_longitude has not been applied yet
+  const fallback = await supabase
+    .from('store_settings')
+    .select(baseSelect)
+    .eq('id', 1)
+    .maybeSingle();
+
+  if (fallback.error || !fallback.data) return DEFAULT_STORE_SETTINGS;
+  return mapStoreSettingsRow(fallback.data as Record<string, unknown>);
 }
 
 export async function updateStoreSettingsInDb(
@@ -584,34 +609,61 @@ export async function updateStoreSettingsInDb(
   userId: string
 ): Promise<StoreSettings> {
   if (!supabase) throw new Error('Supabase غير مهيأ');
+  const fullSelect =
+    'store_name, official_pickup_address, reservation_duration_hours, contact_phone, contact_email, whatsapp_number, store_latitude, store_longitude, updated_at';
+
+  const basePayload = {
+    store_name: settings.storeName.trim() || DEFAULT_STORE_SETTINGS.storeName,
+    official_pickup_address:
+      settings.officialPickupAddress.trim() || DEFAULT_STORE_SETTINGS.officialPickupAddress,
+    contact_phone: settings.contactPhone.trim(),
+    contact_email: settings.contactEmail.trim(),
+    whatsapp_number: settings.whatsappNumber.trim(),
+    updated_by: userId,
+  };
+
+  const hasCoords =
+    typeof settings.storeLatitude === 'number' &&
+    Number.isFinite(settings.storeLatitude) &&
+    typeof settings.storeLongitude === 'number' &&
+    Number.isFinite(settings.storeLongitude);
+
   const { data, error } = await supabase
     .from('store_settings')
     .update({
-      store_name: settings.storeName.trim() || DEFAULT_STORE_SETTINGS.storeName,
-      official_pickup_address:
-        settings.officialPickupAddress.trim() || DEFAULT_STORE_SETTINGS.officialPickupAddress,
-      contact_phone: settings.contactPhone.trim(),
-      contact_email: settings.contactEmail.trim(),
-      whatsapp_number: settings.whatsappNumber.trim(),
-      updated_by: userId,
+      ...basePayload,
+      store_latitude: hasCoords ? settings.storeLatitude : null,
+      store_longitude: hasCoords ? settings.storeLongitude : null,
     })
     .eq('id', 1)
-    .select(
-      'store_name, official_pickup_address, reservation_duration_hours, contact_phone, contact_email, whatsapp_number, updated_at'
-    )
+    .select(fullSelect)
     .single();
 
-  if (error || !data) throw new Error(error?.message || 'تعذر حفظ إعدادات المتجر');
-  return {
-    storeName: data.store_name || DEFAULT_STORE_SETTINGS.storeName,
-    officialPickupAddress:
-      data.official_pickup_address || DEFAULT_STORE_SETTINGS.officialPickupAddress,
-    reservationDurationHours: Number(data.reservation_duration_hours || 24),
-    contactPhone: data.contact_phone || '',
-    contactEmail: data.contact_email || '',
-    whatsappNumber: data.whatsapp_number || '',
-    updatedAt: data.updated_at ? formatDbTimestamp(data.updated_at) : undefined,
-  };
+  if (!error && data) {
+    return mapStoreSettingsRow(data as Record<string, unknown>);
+  }
+
+  const errMsg = error?.message || '';
+  if (errMsg.includes('store_latitude') || errMsg.includes('store_longitude')) {
+    if (!hasCoords) {
+      const retry = await supabase
+        .from('store_settings')
+        .update(basePayload)
+        .eq('id', 1)
+        .select(
+          'store_name, official_pickup_address, reservation_duration_hours, contact_phone, contact_email, whatsapp_number, updated_at'
+        )
+        .single();
+      if (!retry.error && retry.data) {
+        return mapStoreSettingsRow(retry.data as Record<string, unknown>);
+      }
+    }
+    throw new Error(
+      'يرجى تشغيل تحديث قاعدة البيانات (إضافة عمودي store_latitude و store_longitude لجدول store_settings) في Supabase أولاً.'
+    );
+  }
+
+  throw new Error(errMsg || 'تعذر حفظ إعدادات المتجر');
 }
 
 // ---------------------------------------------------------------------

@@ -13,6 +13,10 @@ import {
   Mail,
   MessageCircle,
   Store,
+  LocateFixed,
+  ExternalLink,
+  Navigation,
+  Loader2,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { AdminRole } from '../../types';
@@ -22,6 +26,13 @@ import {
   RESERVATION_DURATION_HOURS,
 } from '../../config/storeConfig';
 import { compressImageFile } from '../../utils/imageCompression';
+import {
+  buildGoogleMapsDirectionsUrl,
+  buildGoogleMapsEmbedUrl,
+  hasStoreCoordinates,
+  isShortGoogleMapsLink,
+  parseGoogleMapsCoordinates,
+} from '../../utils/storeMaps';
 
 export const AdminPaymentSettingsPage: React.FC = () => {
   const { role } = useOutletContext<{ role: AdminRole }>();
@@ -42,6 +53,18 @@ export const AdminPaymentSettingsPage: React.FC = () => {
   const [contactPhone, setContactPhone] = useState(storeSettings.contactPhone);
   const [contactEmail, setContactEmail] = useState(storeSettings.contactEmail);
   const [whatsappNumber, setWhatsappNumber] = useState(storeSettings.whatsappNumber);
+  const [storeLatitudeInput, setStoreLatitudeInput] = useState(
+    storeSettings.storeLatitude != null ? String(storeSettings.storeLatitude) : ''
+  );
+  const [storeLongitudeInput, setStoreLongitudeInput] = useState(
+    storeSettings.storeLongitude != null ? String(storeSettings.storeLongitude) : ''
+  );
+  const [mapsLinkInput, setMapsLinkInput] = useState('');
+  const [mapsLinkHint, setMapsLinkHint] = useState<{
+    type: 'success' | 'warning';
+    text: string;
+  } | null>(null);
+  const [isDetectingGps, setIsDetectingGps] = useState(false);
 
   // ShamCash State
   const [accountHolderName, setAccountHolderName] = useState(
@@ -58,6 +81,12 @@ export const AdminPaymentSettingsPage: React.FC = () => {
     setContactPhone(storeSettings.contactPhone);
     setContactEmail(storeSettings.contactEmail);
     setWhatsappNumber(storeSettings.whatsappNumber);
+    setStoreLatitudeInput(
+      storeSettings.storeLatitude != null ? String(storeSettings.storeLatitude) : ''
+    );
+    setStoreLongitudeInput(
+      storeSettings.storeLongitude != null ? String(storeSettings.storeLongitude) : ''
+    );
   }, [storeSettings]);
 
   useEffect(() => {
@@ -83,6 +112,88 @@ export const AdminPaymentSettingsPage: React.FC = () => {
     );
   }
 
+  const parsedLatValue =
+    storeLatitudeInput.trim() !== '' ? Number(storeLatitudeInput.trim()) : null;
+  const parsedLngValue =
+    storeLongitudeInput.trim() !== '' ? Number(storeLongitudeInput.trim()) : null;
+  const previewMapSettings = {
+    officialPickupAddress,
+    storeLatitude:
+      parsedLatValue !== null && Number.isFinite(parsedLatValue) ? parsedLatValue : null,
+    storeLongitude:
+      parsedLngValue !== null && Number.isFinite(parsedLngValue) ? parsedLngValue : null,
+  };
+  const hasPreviewPin = hasStoreCoordinates(previewMapSettings);
+
+  const handleMapsLinkPasteOrChange = (raw: string) => {
+    setMapsLinkInput(raw);
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      setMapsLinkHint(null);
+      return;
+    }
+
+    const extracted = parseGoogleMapsCoordinates(trimmed);
+    if (extracted) {
+      setStoreLatitudeInput(String(extracted.lat));
+      setStoreLongitudeInput(String(extracted.lng));
+      setMapsLinkHint({
+        type: 'success',
+        text: 'تم استخراج إحداثيات الموقع بنجاح — راجع المعاينة ثم اضغط «حفظ إعدادات المتجر».',
+      });
+      return;
+    }
+
+    if (isShortGoogleMapsLink(trimmed)) {
+      setMapsLinkHint({
+        type: 'warning',
+        text: 'هذا رابط مختصر؛ يرجى فتحه في المتصفح ونسخ الرابط الكامل من شريط العنوان، أو استخدام زر GPS أثناء وجودك بالمحل.',
+      });
+      return;
+    }
+
+    setMapsLinkHint(null);
+  };
+
+  const handleDetectCurrentGps = () => {
+    if (!isManager) return;
+    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+      showToast('المتصفح الحالي لا يدعم خدمة تحديد الموقع (GPS).', 'error');
+      return;
+    }
+    setIsDetectingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const lat = Number(position.coords.latitude.toFixed(6));
+        const lng = Number(position.coords.longitude.toFixed(6));
+        setStoreLatitudeInput(String(lat));
+        setStoreLongitudeInput(String(lng));
+        setMapsLinkHint({
+          type: 'success',
+          text: 'تم التقاط موقعك الحالي بدقة — راجع الخريطة أدناه ثم اضغط «حفظ إعدادات المتجر».',
+        });
+        setIsDetectingGps(false);
+        showToast('تم التقاط إحداثيات GPS بنجاح', 'success');
+      },
+      (err) => {
+        setIsDetectingGps(false);
+        if (err.code === err.PERMISSION_DENIED) {
+          showToast('يرجى السماح للمتصفح بالوصول إلى الموقع (GPS) ثم المحاولة مجدداً', 'error');
+        } else {
+          showToast('تعذر التقاط الإحداثيات تلقائياً — يمكنكِ لصق رابط الموقع من خرائط جوجل', 'error');
+        }
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+    );
+  };
+
+  const handleClearMapCoordinates = () => {
+    setStoreLatitudeInput('');
+    setStoreLongitudeInput('');
+    setMapsLinkInput('');
+    setMapsLinkHint(null);
+  };
+
   const handleSaveStoreSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isManager) {
@@ -93,6 +204,32 @@ export const AdminPaymentSettingsPage: React.FC = () => {
       showToast('يرجى إدخال اسم المتجر وعنوان الاستلام الرسمي', 'error');
       return;
     }
+
+    const latRaw = storeLatitudeInput.trim();
+    const lngRaw = storeLongitudeInput.trim();
+    let finalLat: number | null = null;
+    let finalLng: number | null = null;
+
+    if (latRaw !== '' || lngRaw !== '') {
+      const latNum = Number(latRaw);
+      const lngNum = Number(lngRaw);
+      if (
+        latRaw === '' ||
+        lngRaw === '' ||
+        !Number.isFinite(latNum) ||
+        !Number.isFinite(lngNum) ||
+        latNum < -90 ||
+        latNum > 90 ||
+        lngNum < -180 ||
+        lngNum > 180
+      ) {
+        showToast('يرجى إدخال إحداثيات صحيحة (خط العرض وخط الطول) أو مسح الحقلين', 'error');
+        return;
+      }
+      finalLat = Number(latNum.toFixed(6));
+      finalLng = Number(lngNum.toFixed(6));
+    }
+
     await updateStoreSettings({
       storeName: storeName.trim(),
       officialPickupAddress: officialPickupAddress.trim(),
@@ -100,6 +237,8 @@ export const AdminPaymentSettingsPage: React.FC = () => {
       contactPhone: contactPhone.trim(),
       contactEmail: contactEmail.trim(),
       whatsappNumber: whatsappNumber.trim(),
+      storeLatitude: finalLat,
+      storeLongitude: finalLng,
     });
   };
 
@@ -262,6 +401,143 @@ export const AdminPaymentSettingsPage: React.FC = () => {
               className="w-full h-11 px-3.5 rounded-xl bg-[#19191F] border border-white/10 text-sm text-[#FAF8F5] text-right disabled:opacity-60 focus:outline-none focus:border-[#D4AF37]"
             />
           </div>
+        </div>
+
+        {/* Store Google Maps Pin Picker */}
+        <div className="rounded-xl bg-[#19191F]/80 border border-[#D4AF37]/25 p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-xs sm:text-sm font-bold text-[#FAF8F5] flex items-center gap-2">
+                <MapPin className="w-4 h-4 text-[#D4AF37]" />
+                <span>تحديد موقع المتجر بالضبط على خرائط جوجل</span>
+              </h3>
+              <p className="text-[11px] text-[#B5B0A6] mt-0.5">
+                التقط الموقع بـ GPS وأنت داخل المحل أو ألصق رابط الموقع الكامل من خرائط جوجل لتظهر الخريطة للعميلات.
+              </p>
+            </div>
+
+            {isManager && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleDetectCurrentGps}
+                  disabled={isDetectingGps}
+                  className="min-h-[38px] px-3.5 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/45 text-xs font-bold text-[#D4AF37] inline-flex items-center gap-1.5 hover:bg-[#D4AF37] hover:text-[#0A0A0C] disabled:opacity-60 transition-colors"
+                >
+                  {isDetectingGps ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <LocateFixed className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isDetectingGps ? 'جاري تحديد الموقع...' : 'تحديد موقعي الحالي (GPS)'}</span>
+                </button>
+
+                {hasPreviewPin && (
+                  <button
+                    type="button"
+                    onClick={handleClearMapCoordinates}
+                    className="min-h-[38px] px-3 rounded-xl bg-[#121216] border border-white/10 text-xs text-[#B5B0A6] hover:text-red-300 transition-colors"
+                  >
+                    مسح الإحداثيات
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="store-maps-link" className="block text-xs font-medium text-[#B5B0A6]">
+              لصق رابط الموقع من خرائط جوجل (أو الإحداثيات مباشرة)
+            </label>
+            <input
+              id="store-maps-link"
+              type="text"
+              dir="ltr"
+              disabled={!isManager}
+              value={mapsLinkInput}
+              onChange={(e) => handleMapsLinkPasteOrChange(e.target.value)}
+              placeholder="https://www.google.com/maps/.../@36.2021,37.1343,17z  أو  36.2021, 37.1343"
+              className="w-full h-10 px-3 rounded-xl bg-[#121216] border border-white/10 text-xs text-[#FAF8F5] text-right disabled:opacity-60 focus:outline-none focus:border-[#D4AF37]"
+            />
+            {mapsLinkHint && (
+              <p
+                className={`text-[11px] leading-relaxed ${
+                  mapsLinkHint.type === 'success' ? 'text-emerald-400' : 'text-amber-300'
+                }`}
+              >
+                {mapsLinkHint.text}
+              </p>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label htmlFor="store-lat" className="block text-[11px] text-[#B5B0A6]">
+                خط العرض (Latitude)
+              </label>
+              <input
+                id="store-lat"
+                type="text"
+                dir="ltr"
+                inputMode="decimal"
+                disabled={!isManager}
+                value={storeLatitudeInput}
+                onChange={(e) => setStoreLatitudeInput(e.target.value)}
+                placeholder="36.202104"
+                className="w-full h-10 px-3 rounded-xl bg-[#121216] border border-white/10 text-xs text-[#FAF8F5] text-right tabular-nums disabled:opacity-60 focus:outline-none focus:border-[#D4AF37]"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="store-lng" className="block text-[11px] text-[#B5B0A6]">
+                خط الطول (Longitude)
+              </label>
+              <input
+                id="store-lng"
+                type="text"
+                dir="ltr"
+                inputMode="decimal"
+                disabled={!isManager}
+                value={storeLongitudeInput}
+                onChange={(e) => setStoreLongitudeInput(e.target.value)}
+                placeholder="37.134321"
+                className="w-full h-10 px-3 rounded-xl bg-[#121216] border border-white/10 text-xs text-[#FAF8F5] text-right tabular-nums disabled:opacity-60 focus:outline-none focus:border-[#D4AF37]"
+              />
+            </div>
+          </div>
+
+          {hasPreviewPin ? (
+            <div className="space-y-2.5 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span className="text-emerald-400 font-semibold inline-flex items-center gap-1">
+                  <Navigation className="w-3.5 h-3.5" />
+                  <span>معاينة الدبوس الدقيق للمتجر</span>
+                </span>
+                <a
+                  href={buildGoogleMapsDirectionsUrl(previewMapSettings)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#D4AF37] hover:text-[#E5C76B] inline-flex items-center gap-1 font-medium"
+                >
+                  <span>فتح للمراجعة في خرائط جوجل</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+              <div className="rounded-xl overflow-hidden border border-white/10 bg-[#121216]">
+                <iframe
+                  title="معاينة موقع المتجر على خرائط جوجل"
+                  src={buildGoogleMapsEmbedUrl(previewMapSettings)}
+                  className="w-full h-56 border-0"
+                  loading="lazy"
+                  referrerPolicy="no-referrer-when-downgrade"
+                />
+              </div>
+            </div>
+          ) : (
+            <p className="text-[11px] text-[#7C776E]">
+              لم يتم تثبيت إحداثيات GPS بعد — حالياً سيتم عرض الموقع بناءً على العنوان النصي حتى تضيف الإحداثيات الدقيقة.
+            </p>
+          )}
         </div>
 
         {isManager && (

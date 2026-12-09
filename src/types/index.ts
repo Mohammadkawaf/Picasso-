@@ -95,6 +95,8 @@ export interface StoreSettings {
   contactPhone: string;
   contactEmail: string;
   whatsappNumber: string;
+  storeLatitude?: number | null;
+  storeLongitude?: number | null;
   updatedAt?: string;
 }
 

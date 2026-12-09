@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { CalendarClock, CheckCircle2, ArrowRight, MapPin, AlertTriangle, Loader2, Wallet } from 'lucide-react';
+import { CalendarClock, CheckCircle2, ArrowRight, MapPin, AlertTriangle, Loader2, Wallet, Navigation } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { formatSYP } from '../../utils/currency';
 import { SafeImage } from '../../components/common/SafeImage';
@@ -10,6 +10,7 @@ import {
 } from '../../config/storeConfig';
 import { Reservation } from '../../types';
 import { ReservationCountdown } from '../../components/common/ReservationCountdown';
+import { buildGoogleMapsDirectionsUrl } from '../../utils/storeMaps';
 
 export const ReserveProductPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -131,6 +132,17 @@ export const ReserveProductPage: React.FC = () => {
             <li>
               • يمكن استلام المنتج من عنوان المتجر:{' '}
               <span className="text-[#D4AF37] font-semibold">{storeSettings.officialPickupAddress}</span> خلال المهلة.
+              <div className="mt-2">
+                <a
+                  href={buildGoogleMapsDirectionsUrl(storeSettings)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#D4AF37]/15 border border-[#D4AF37]/35 text-xs font-bold text-[#D4AF37] hover:bg-[#D4AF37] hover:text-[#0A0A0C] transition-colors"
+                >
+                  <Navigation className="w-3.5 h-3.5" />
+                  <span>فتح موقع المتجر على خرائط جوجل</span>
+                </a>
+              </div>
             </li>
             <li>
               • أو تحويل قيمته عبر <span className="text-[#D4AF37] font-semibold">شام كاش</span> لتأكيد الشراء والاحتفاظ بحق الاستلام لاحقاً.
@@ -282,9 +294,20 @@ export const ReserveProductPage: React.FC = () => {
 
           <div className="space-y-1.5">
             <span className="block text-xs font-medium text-[#B5B0A6]">عنوان المتجر الرسمي للاستلام</span>
-            <div className="flex items-center gap-2.5 p-3.5 rounded-xl bg-[#19191F] border border-[#D4AF37]/25 text-sm text-[#FAF8F5]">
-              <MapPin className="w-4 h-4 text-[#D4AF37] shrink-0" />
-              <span>{storeSettings.officialPickupAddress}</span>
+            <div className="flex flex-wrap items-center justify-between gap-2.5 p-3.5 rounded-xl bg-[#19191F] border border-[#D4AF37]/25 text-sm text-[#FAF8F5]">
+              <div className="flex items-center gap-2.5">
+                <MapPin className="w-4 h-4 text-[#D4AF37] shrink-0" />
+                <span>{storeSettings.officialPickupAddress}</span>
+              </div>
+              <a
+                href={buildGoogleMapsDirectionsUrl(storeSettings)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#D4AF37]/15 border border-[#D4AF37]/35 text-xs font-semibold text-[#D4AF37] hover:bg-[#D4AF37] hover:text-[#0A0A0C] transition-colors"
+              >
+                <Navigation className="w-3.5 h-3.5" />
+                <span>عرض على خرائط جوجل</span>
+              </a>
             </div>
           </div>
 

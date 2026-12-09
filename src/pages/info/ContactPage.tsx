@@ -1,8 +1,13 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { MapPin, Phone, Mail, MessageCircle, ArrowRight, Clock } from 'lucide-react';
+import { MapPin, Phone, Mail, MessageCircle, ArrowRight, Clock, Navigation, ExternalLink } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { buildStoreWhatsAppSupportUrl } from '../../config/storeConfig';
+import {
+  buildGoogleMapsDirectionsUrl,
+  buildGoogleMapsEmbedUrl,
+  hasStoreCoordinates,
+} from '../../utils/storeMaps';
 
 export const ContactPage: React.FC = () => {
   const { storeSettings } = useStore();
@@ -11,6 +16,9 @@ export const ContactPage: React.FC = () => {
     whatsappTarget,
     `مرحباً فريق ${storeSettings.storeName}، لدي استفسار بخصوص منتجات المتجر.`
   );
+  const mapsDirectionsUrl = buildGoogleMapsDirectionsUrl(storeSettings);
+  const mapsEmbedUrl = buildGoogleMapsEmbedUrl(storeSettings);
+  const hasExactPin = hasStoreCoordinates(storeSettings);
 
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-10 pb-24 space-y-6">
@@ -70,8 +78,46 @@ export const ContactPage: React.FC = () => {
           </div>
         </div>
 
+        {/* Embedded Google Map */}
+        <div className="rounded-2xl bg-[#19191F] border border-[#D4AF37]/25 p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1">
+              <h2 className="text-sm sm:text-base font-bold text-[#FAF8F5] flex items-center gap-2">
+                <Navigation className="w-4 h-4 text-[#D4AF37] shrink-0" />
+                <span>موقع المتجر على خرائط جوجل</span>
+              </h2>
+              <p className="text-xs text-[#B5B0A6]">
+                {hasExactPin
+                  ? 'موقع المتجر مثبّت بدقة — يمكنكِ معاينة الخريطة أو فتح الاتجاهات مباشرة.'
+                  : storeSettings.officialPickupAddress}
+              </p>
+            </div>
+
+            <a
+              href={mapsDirectionsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#D4AF37] text-[#0A0A0C] text-xs font-bold inline-flex items-center gap-2 hover:bg-[#E5C76B] transition-colors"
+            >
+              <MapPin className="w-4 h-4" />
+              <span>فتح الاتجاهات في خرائط جوجل</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          </div>
+
+          <div className="rounded-xl overflow-hidden border border-white/10 bg-[#121216]">
+            <iframe
+              title={`موقع متجر ${storeSettings.storeName} على خرائط جوجل`}
+              src={mapsEmbedUrl}
+              className="w-full h-72 sm:h-80 border-0"
+              loading="lazy"
+              referrerPolicy="no-referrer-when-downgrade"
+            />
+          </div>
+        </div>
+
         {whatsappTarget && (
-          <div className="pt-2">
+          <div className="pt-1">
             <a
               href={whatsappHref}
               target="_blank"

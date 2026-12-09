@@ -330,6 +330,8 @@ CREATE TABLE IF NOT EXISTS public.store_settings (
   contact_phone text NOT NULL DEFAULT '+963 11 334 8900',
   contact_email text NOT NULL DEFAULT 'concierge@picasso-sy.com',
   whatsapp_number text NOT NULL DEFAULT '',
+  store_latitude double precision,
+  store_longitude double precision,
   shamcash_account_holder text NOT NULL DEFAULT '',
   shamcash_account_number text NOT NULL DEFAULT '',
   shamcash_qr_storage_path text,
@@ -345,6 +347,10 @@ ALTER TABLE public.store_settings
   ADD COLUMN IF NOT EXISTS contact_email text NOT NULL DEFAULT 'concierge@picasso-sy.com';
 ALTER TABLE public.store_settings
   ADD COLUMN IF NOT EXISTS whatsapp_number text NOT NULL DEFAULT '';
+ALTER TABLE public.store_settings
+  ADD COLUMN IF NOT EXISTS store_latitude double precision;
+ALTER TABLE public.store_settings
+  ADD COLUMN IF NOT EXISTS store_longitude double precision;
 
 INSERT INTO public.store_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 
