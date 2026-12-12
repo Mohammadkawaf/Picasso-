@@ -1,10 +1,28 @@
 import React, { useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { Plus, Minus, ChevronDown, ChevronUp, Save, Palette, History } from 'lucide-react';
+import {
+  Plus,
+  Minus,
+  ChevronDown,
+  ChevronUp,
+  Save,
+  Palette,
+  History,
+  Pencil,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
-import { AdminRole, InventoryMovementType } from '../../types';
+import {
+  AdminRole,
+  InventoryMovement,
+  InventoryMovementType,
+  ProductColor,
+  ProductVariant,
+} from '../../types';
 import { SHOE_SIZES } from '../../data/categories';
 import { formatSYP } from '../../utils/currency';
+import { ConfirmDeleteModal } from '../../components/common/ConfirmDeleteModal';
 
 const MOVEMENT_LABELS: Record<InventoryMovementType, { label: string; tone: string }> = {
   online_order_confirmed: { label: 'بيع إلكتروني مؤكد', tone: 'text-emerald-300' },
@@ -16,14 +34,31 @@ const MOVEMENT_LABELS: Record<InventoryMovementType, { label: string; tone: stri
   initial_stock: { label: 'رصيد افتتاحي', tone: 'text-[#D4AF37]' },
 };
 
+const MOVEMENT_TYPE_OPTIONS: InventoryMovementType[] = [
+  'online_order_confirmed',
+  'in_store_sale',
+  'restock',
+  'adjustment',
+  'reservation_hold',
+  'reservation_release',
+  'initial_stock',
+];
+
 export const AdminInventoryPage: React.FC = () => {
   const { role } = useOutletContext<{ role: AdminRole }>();
+  const isManager = role === 'manager';
+
   const {
     products,
     inventoryMovements,
     adjustProductStock,
     updateVariantStock,
+    deleteProductVariant,
     addProductColor,
+    updateProductColor,
+    deleteProductColor,
+    updateInventoryMovement,
+    deleteInventoryMovement,
     showToast,
   } = useStore();
   const canManageInventory = role === 'manager' || role === 'supervisor';
@@ -36,6 +71,39 @@ export const AdminInventoryPage: React.FC = () => {
   const [newColorName, setNewColorName] = useState('');
   const [newColorHex, setNewColorHex] = useState('#D4AF37');
   const [newColorStock, setNewColorStock] = useState('5');
+
+  // Manager-only Color Edit / Delete
+  const [editingColor, setEditingColor] = useState<{
+    productId: string;
+    productName: string;
+    color: ProductColor;
+  } | null>(null);
+  const [editColorName, setEditColorName] = useState('');
+  const [editColorHex, setEditColorHex] = useState('#D4AF37');
+  const [savingColor, setSavingColor] = useState(false);
+
+  const [deletingColor, setDeletingColor] = useState<{
+    productId: string;
+    productName: string;
+    color: ProductColor;
+  } | null>(null);
+
+  // Manager-only Variant Delete
+  const [deletingVariant, setDeletingVariant] = useState<{
+    productName: string;
+    variant: ProductVariant;
+  } | null>(null);
+
+  // Manager-only Movement Edit / Delete
+  const [editingMovement, setEditingMovement] = useState<InventoryMovement | null>(null);
+  const [editMovType, setEditMovType] = useState<InventoryMovementType>('adjustment');
+  const [editMovDelta, setEditMovDelta] = useState('0');
+  const [editMovPrice, setEditMovPrice] = useState('0');
+  const [editMovNote, setEditMovNote] = useState('');
+  const [savingMovement, setSavingMovement] = useState(false);
+
+  const [deletingMovement, setDeletingMovement] = useState<InventoryMovement | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
 
   const adjustStock = (productId: string, delta: number) => {
     if (!canManageInventory) return;
@@ -67,6 +135,100 @@ export const AdminInventoryPage: React.FC = () => {
     });
     setNewColorName('');
     setNewColorStock('5');
+  };
+
+  const openEditColorModal = (productId: string, productName: string, color: ProductColor) => {
+    if (!isManager) return;
+    setEditingColor({ productId, productName, color });
+    setEditColorName(color.name);
+    setEditColorHex(color.hex || '#D4AF37');
+  };
+
+  const handleSaveColorEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingColor || !isManager) return;
+    if (!editColorName.trim()) {
+      showToast('يرجى إدخال اسم اللون', 'error');
+      return;
+    }
+    setSavingColor(true);
+    try {
+      const ok = await updateProductColor({
+        productId: editingColor.productId,
+        colorId: editingColor.color.id,
+        name: editColorName.trim(),
+        hex: editColorHex || '#D4AF37',
+      });
+      if (ok) setEditingColor(null);
+    } finally {
+      setSavingColor(false);
+    }
+  };
+
+  const handleConfirmDeleteColor = async () => {
+    if (!deletingColor || !isManager) return;
+    setDeletingBusy(true);
+    try {
+      await deleteProductColor(deletingColor.productId, deletingColor.color.id);
+      setDeletingColor(null);
+    } finally {
+      setDeletingBusy(false);
+    }
+  };
+
+  const handleConfirmDeleteVariant = async () => {
+    if (!deletingVariant || !isManager) return;
+    setDeletingBusy(true);
+    try {
+      await deleteProductVariant(deletingVariant.variant.id);
+      setDeletingVariant(null);
+    } finally {
+      setDeletingBusy(false);
+    }
+  };
+
+  const openEditMovementModal = (mov: InventoryMovement) => {
+    if (!isManager) return;
+    setEditingMovement(mov);
+    setEditMovType(mov.movementType);
+    setEditMovDelta(String(mov.quantityDelta));
+    setEditMovPrice(String(mov.unitPriceSyp || 0));
+    setEditMovNote(mov.note || '');
+  };
+
+  const handleSaveMovementEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingMovement || !isManager) return;
+    const delta = Math.round(Number(editMovDelta));
+    const price = Math.max(0, Math.round(Number(editMovPrice) || 0));
+    if (!Number.isFinite(delta)) {
+      showToast('يرجى إدخال قيمة تغير مخزون صحيحة', 'error');
+      return;
+    }
+    setSavingMovement(true);
+    try {
+      const ok = await updateInventoryMovement({
+        movementId: editingMovement.id,
+        movementType: editMovType,
+        quantityDelta: delta,
+        unitPriceSyp: price,
+        note: editMovNote.trim(),
+      });
+      if (ok) setEditingMovement(null);
+    } finally {
+      setSavingMovement(false);
+    }
+  };
+
+  const handleConfirmDeleteMovement = async () => {
+    if (!deletingMovement || !isManager) return;
+    setDeletingBusy(true);
+    try {
+      await deleteInventoryMovement(deletingMovement.id);
+      setDeletingMovement(null);
+    } finally {
+      setDeletingBusy(false);
+    }
   };
 
   return (
@@ -127,6 +289,7 @@ export const AdminInventoryPage: React.FC = () => {
                     <th className="py-3.5 px-4 font-semibold">التغير</th>
                     <th className="py-3.5 px-4 font-semibold">السعر</th>
                     <th className="py-3.5 px-4 font-semibold">ملاحظة</th>
+                    {isManager && <th className="py-3.5 px-4 font-semibold">إجراءات</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.06]">
@@ -156,6 +319,30 @@ export const AdminInventoryPage: React.FC = () => {
                           {mov.unitPriceSyp > 0 ? formatSYP(mov.unitPriceSyp) : '—'}
                         </td>
                         <td className="py-3 px-4 text-[#B5B0A6]">{mov.note || '—'}</td>
+                        {isManager && (
+                          <td className="py-3 px-4">
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => openEditMovementModal(mov)}
+                                aria-label={`تعديل حركة المخزون ${mov.productNameSnapshot}`}
+                                className="min-h-[34px] px-2.5 rounded-lg bg-[#19191F] border border-white/15 text-[#D4AF37] text-xs font-semibold inline-flex items-center gap-1 hover:border-[#D4AF37] whitespace-nowrap"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                                <span>تعديل</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeletingMovement(mov)}
+                                aria-label={`حذف حركة المخزون ${mov.productNameSnapshot}`}
+                                className="min-h-[34px] px-2.5 rounded-lg bg-[#19191F] border border-red-500/30 text-red-400 text-xs font-semibold inline-flex items-center gap-1 hover:bg-red-500/10 whitespace-nowrap"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>حذف</span>
+                              </button>
+                            </div>
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
@@ -283,6 +470,62 @@ export const AdminInventoryPage: React.FC = () => {
                         {isExpanded && (
                           <tr className="bg-[#0F0F13]">
                             <td colSpan={5} className="p-4 sm:p-5 space-y-4">
+                              {/* Manager-only Colors Management Strip */}
+                              {isManager && p.colors.length > 0 && (
+                                <div className="space-y-2 pb-3 border-b border-white/[0.06]">
+                                  <h3 className="text-xs font-bold text-[#D4AF37]">
+                                    الألوان المسجلة للمنتج ({p.colors.length})
+                                  </h3>
+                                  <div className="flex flex-wrap gap-2">
+                                    {p.colors.map((c) => {
+                                      const cannotDeleteLast = p.colors.length <= 1;
+                                      return (
+                                        <div
+                                          key={c.id}
+                                          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#16161B] border border-white/[0.08] text-xs"
+                                        >
+                                          <span
+                                            className="w-3.5 h-3.5 rounded-full border border-white/30 shrink-0"
+                                            style={{ backgroundColor: c.hex }}
+                                          />
+                                          <span className="font-semibold text-[#FAF8F5]">{c.name}</span>
+                                          <button
+                                            type="button"
+                                            onClick={() => openEditColorModal(p.id, p.name, c)}
+                                            aria-label={`تعديل اللون ${c.name}`}
+                                            className="min-h-[28px] px-2 rounded-lg bg-[#19191F] border border-white/15 text-[#D4AF37] hover:border-[#D4AF37] inline-flex items-center gap-1"
+                                          >
+                                            <Pencil className="w-3 h-3" />
+                                            <span>تعديل</span>
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={cannotDeleteLast}
+                                            title={
+                                              cannotDeleteLast
+                                                ? 'يجب بقاء لون واحد على الأقل للمنتج'
+                                                : undefined
+                                            }
+                                            onClick={() =>
+                                              setDeletingColor({
+                                                productId: p.id,
+                                                productName: p.name,
+                                                color: c,
+                                              })
+                                            }
+                                            aria-label={`حذف اللون ${c.name}`}
+                                            className="min-h-[28px] px-2 rounded-lg bg-[#19191F] border border-red-500/30 text-red-400 hover:bg-red-500/10 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1"
+                                          >
+                                            <Trash2 className="w-3 h-3" />
+                                            <span>حذف</span>
+                                          </button>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+
                               <div className="flex flex-wrap items-center justify-between gap-3">
                                 <h3 className="text-xs font-bold text-[#D4AF37]">
                                   تفاصيل المخزون حسب اللون والمقاس ({variants.length} تركيبة)
@@ -352,6 +595,27 @@ export const AdminInventoryPage: React.FC = () => {
                                               <Save className="w-3.5 h-3.5" />
                                               <span>حفظ</span>
                                             </button>
+                                            {isManager && (
+                                              <button
+                                                type="button"
+                                                disabled={v.reservedQuantity > 0}
+                                                title={
+                                                  v.reservedQuantity > 0
+                                                    ? 'لا يمكن حذف تركيبة عليها حجوزات نشطة'
+                                                    : 'حذف هذه التركيبة'
+                                                }
+                                                onClick={() =>
+                                                  setDeletingVariant({
+                                                    productName: p.name,
+                                                    variant: v,
+                                                  })
+                                                }
+                                                aria-label={`حذف التركيبة ${v.colorName} ${v.sizeLabel || ''}`}
+                                                className="h-9 w-9 rounded-lg bg-[#19191F] border border-red-500/30 text-red-400 flex items-center justify-center hover:bg-red-500/10 disabled:opacity-40 disabled:cursor-not-allowed"
+                                              >
+                                                <Trash2 className="w-3.5 h-3.5" />
+                                              </button>
+                                            )}
                                           </div>
                                         ) : (
                                           <span className="text-xs font-bold text-[#D4AF37] tabular-nums">
@@ -413,6 +677,208 @@ export const AdminInventoryPage: React.FC = () => {
           </div>
         </>
       )}
+
+      {/* Manager-Only Edit Color Modal */}
+      {isManager && editingColor && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`تعديل اللون ${editingColor.color.name}`}
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <form
+            onSubmit={handleSaveColorEdit}
+            className="max-w-md w-full rounded-2xl bg-[#121216] border border-[#D4AF37]/35 p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-[#FAF8F5]">
+                تعديل لون المنتج — {editingColor.productName}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setEditingColor(null)}
+                aria-label="إغلاق نافذة التعديل"
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#B5B0A6] hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block text-[#B5B0A6] mb-1">اسم اللون *</label>
+                <input
+                  type="text"
+                  required
+                  value={editColorName}
+                  onChange={(e) => setEditColorName(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+              <div>
+                <label className="block text-[#B5B0A6] mb-1">درجة اللون (Hex)</label>
+                <div className="flex items-center gap-2.5">
+                  <input
+                    type="color"
+                    value={editColorHex}
+                    onChange={(e) => setEditColorHex(e.target.value)}
+                    className="w-11 h-10 rounded-xl bg-[#19191F] border border-white/10 cursor-pointer p-1"
+                  />
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={editColorHex}
+                    onChange={(e) => setEditColorHex(e.target.value)}
+                    className="flex-1 h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-[#FAF8F5] tabular-nums focus:outline-none focus:border-[#D4AF37]"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingColor(null)}
+                className="min-h-[40px] px-4 rounded-xl bg-[#19191F] border border-white/10 text-xs text-[#B5B0A6]"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={savingColor}
+                className="min-h-[40px] px-5 rounded-xl bg-[#D4AF37] text-[#0A0A0C] text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#E5C76B] disabled:opacity-60"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{savingColor ? 'جاري الحفظ...' : 'حفظ التعديلات'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Manager-Only Edit Movement Modal */}
+      {isManager && editingMovement && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="تعديل سجل حركة المخزون"
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <form
+            onSubmit={handleSaveMovementEdit}
+            className="max-w-lg w-full rounded-2xl bg-[#121216] border border-[#D4AF37]/35 p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-[#FAF8F5]">
+                تعديل حركة المخزون — {editingMovement.productNameSnapshot}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setEditingMovement(null)}
+                aria-label="إغلاق نافذة التعديل"
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#B5B0A6] hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="sm:col-span-2">
+                <label className="block text-[#B5B0A6] mb-1">نوع الحركة</label>
+                <select
+                  value={editMovType}
+                  onChange={(e) => setEditMovType(e.target.value as InventoryMovementType)}
+                  className="w-full h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
+                >
+                  {MOVEMENT_TYPE_OPTIONS.map((t) => (
+                    <option key={t} value={t}>
+                      {MOVEMENT_LABELS[t]?.label || t}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[#B5B0A6] mb-1">التغير في الكمية *</label>
+                <input
+                  type="number"
+                  required
+                  value={editMovDelta}
+                  onChange={(e) => setEditMovDelta(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-[#FAF8F5] tabular-nums focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+              <div>
+                <label className="block text-[#B5B0A6] mb-1">سعر الوحدة (ل.س)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={editMovPrice}
+                  onChange={(e) => setEditMovPrice(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-[#D4AF37] font-bold tabular-nums focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[#B5B0A6] mb-1">ملاحظة</label>
+                <input
+                  type="text"
+                  value={editMovNote}
+                  onChange={(e) => setEditMovNote(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingMovement(null)}
+                className="min-h-[40px] px-4 rounded-xl bg-[#19191F] border border-white/10 text-xs text-[#B5B0A6]"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={savingMovement}
+                className="min-h-[40px] px-5 rounded-xl bg-[#D4AF37] text-[#0A0A0C] text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#E5C76B] disabled:opacity-60"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{savingMovement ? 'جاري الحفظ...' : 'حفظ التعديلات'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Manager-Only Delete Color Confirmation */}
+      <ConfirmDeleteModal
+        open={Boolean(isManager && deletingColor)}
+        title={`حذف اللون «${deletingColor?.color.name || ''}»`}
+        description={`سيتم حذف اللون «${deletingColor?.color.name || ''}» وكافة مقاساته المرتبطة من منتج «${deletingColor?.productName || ''}» نهائياً (بشرط عدم وجود حجوزات نشطة عليه).`}
+        loading={deletingBusy}
+        onCancel={() => setDeletingColor(null)}
+        onConfirm={handleConfirmDeleteColor}
+      />
+
+      {/* Manager-Only Delete Variant Confirmation */}
+      <ConfirmDeleteModal
+        open={Boolean(isManager && deletingVariant)}
+        title="حذف تركيبة اللون والمقاس"
+        description={`هل تريدين حذف التركيبة (${deletingVariant?.variant.colorName || ''}${deletingVariant?.variant.sizeLabel ? ` · مقاس ${deletingVariant.variant.sizeLabel}` : ''}) من منتج «${deletingVariant?.productName || ''}» نهائياً؟`}
+        loading={deletingBusy}
+        onCancel={() => setDeletingVariant(null)}
+        onConfirm={handleConfirmDeleteVariant}
+      />
+
+      {/* Manager-Only Delete Movement Confirmation */}
+      <ConfirmDeleteModal
+        open={Boolean(isManager && deletingMovement)}
+        title="حذف سجل من دفتر المخزون"
+        description={`هل تريدين حذف سجل الحركة لمنتج «${deletingMovement?.productNameSnapshot || ''}» نهائياً من دفتر حركات المخزون؟`}
+        loading={deletingBusy}
+        onCancel={() => setDeletingMovement(null)}
+        onConfirm={handleConfirmDeleteMovement}
+      />
     </div>
   );
 };
+

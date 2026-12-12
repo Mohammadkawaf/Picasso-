@@ -1,9 +1,21 @@
 import React, { useState } from 'react';
-import { MessageCircle, Copy, Check, X, Printer, Download } from 'lucide-react';
+import { useOutletContext } from 'react-router-dom';
+import {
+  MessageCircle,
+  Copy,
+  Check,
+  X,
+  Printer,
+  Download,
+  Pencil,
+  Trash2,
+  Save,
+} from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { formatSYP } from '../../utils/currency';
-import { Order, OrderStatus } from '../../types';
+import { AdminRole, Order, OrderStatus } from '../../types';
 import { OrderReceiptModal } from '../../components/common/OrderReceiptModal';
+import { ConfirmDeleteModal } from '../../components/common/ConfirmDeleteModal';
 import {
   buildWhatsAppPaymentConfirmationUrl,
   formatWhatsAppPaymentConfirmationText,
@@ -26,14 +38,87 @@ const STATUS_LABEL_MAP: Record<OrderStatus, string> = STATUS_OPTIONS.reduce(
 );
 
 export const AdminOrdersPage: React.FC = () => {
-  const { orders, storeSettings, updateOrderStatus, showToast } = useStore();
+  const { role } = useOutletContext<{ role: AdminRole }>();
+  const isManager = role === 'manager';
+
+  const {
+    orders,
+    storeSettings,
+    updateOrderStatus,
+    updateOrderDetails,
+    deleteOrder,
+    showToast,
+  } = useStore();
   const [filterStatus, setFilterStatus] = useState<'all' | OrderStatus>('all');
   const [whatsAppOrder, setWhatsAppOrder] = useState<Order | null>(null);
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
   const [copiedWa, setCopiedWa] = useState(false);
 
+  // Manager-only Edit / Delete states
+  const [editingOrder, setEditingOrder] = useState<Order | null>(null);
+  const [editCustomerName, setEditCustomerName] = useState('');
+  const [editCustomerPhone, setEditCustomerPhone] = useState('');
+  const [editCity, setEditCity] = useState('');
+  const [editAddress, setEditAddress] = useState('');
+  const [editNotes, setEditNotes] = useState('');
+  const [editTotalAmount, setEditTotalAmount] = useState('');
+  const [editStatus, setEditStatus] = useState<OrderStatus>('pending');
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const [deletingOrder, setDeletingOrder] = useState<Order | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
+
   const filtered =
     filterStatus === 'all' ? orders : orders.filter((o) => o.status === filterStatus);
+
+  const openEditModal = (ord: Order) => {
+    if (!isManager) return;
+    setEditingOrder(ord);
+    setEditCustomerName(ord.customerName);
+    setEditCustomerPhone(ord.customerPhone);
+    setEditCity(ord.city);
+    setEditAddress(ord.address);
+    setEditNotes(ord.notes || '');
+    setEditTotalAmount(String(ord.totalAmount));
+    setEditStatus(ord.status);
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingOrder || !isManager) return;
+    const total = Math.round(Number(editTotalAmount));
+    if (!Number.isFinite(total) || total <= 0) {
+      showToast('يرجى إدخال مبلغ إجمالي صحيح أكبر من صفر', 'error');
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      const ok = await updateOrderDetails({
+        orderId: editingOrder.id,
+        customerName: editCustomerName.trim(),
+        customerPhone: editCustomerPhone.trim(),
+        city: editCity.trim(),
+        address: editAddress.trim(),
+        notes: editNotes.trim(),
+        totalAmount: total,
+        status: editStatus,
+      });
+      if (ok) setEditingOrder(null);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleConfirmDelete = async (restoreStock: boolean) => {
+    if (!deletingOrder || !isManager) return;
+    setDeletingBusy(true);
+    try {
+      await deleteOrder(deletingOrder.id, restoreStock);
+      setDeletingOrder(null);
+    } finally {
+      setDeletingBusy(false);
+    }
+  };
 
   const handleCopyWhatsApp = async (order: Order) => {
     const text = formatWhatsAppPaymentConfirmationText(
@@ -233,6 +318,30 @@ export const AdminOrdersPage: React.FC = () => {
                         <MessageCircle className="w-3.5 h-3.5" />
                         <span>واتساب</span>
                       </button>
+
+                      {isManager && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(ord)}
+                            aria-label={`تعديل الطلب ${ord.orderNumber}`}
+                            className="min-h-[36px] px-2.5 rounded-lg bg-[#19191F] border border-white/15 text-[#D4AF37] text-xs font-semibold inline-flex items-center gap-1 hover:border-[#D4AF37] whitespace-nowrap"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            <span>تعديل</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setDeletingOrder(ord)}
+                            aria-label={`حذف الطلب ${ord.orderNumber}`}
+                            className="min-h-[36px] px-2.5 rounded-lg bg-[#19191F] border border-red-500/30 text-red-400 text-xs font-semibold inline-flex items-center gap-1 hover:bg-red-500/10 whitespace-nowrap"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>حذف</span>
+                          </button>
+                        </>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -310,6 +419,146 @@ export const AdminOrdersPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Manager-Only Edit Order Modal */}
+      {isManager && editingOrder && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`تعديل الطلب ${editingOrder.orderNumber}`}
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <form
+            onSubmit={handleSaveEdit}
+            className="max-w-lg w-full rounded-2xl bg-[#121216] border border-[#D4AF37]/35 p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-[#FAF8F5]">
+                تعديل بيانات الطلب — <span dir="ltr">{editingOrder.orderNumber}</span>
+              </h2>
+              <button
+                type="button"
+                onClick={() => setEditingOrder(null)}
+                aria-label="إغلاق نافذة التعديل"
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#B5B0A6] hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="block text-[#B5B0A6] mb-1">اسم العميلة *</label>
+                <input
+                  type="text"
+                  required
+                  value={editCustomerName}
+                  onChange={(e) => setEditCustomerName(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+              <div>
+                <label className="block text-[#B5B0A6] mb-1">رقم الهاتف *</label>
+                <input
+                  type="tel"
+                  dir="ltr"
+                  required
+                  value={editCustomerPhone}
+                  onChange={(e) => setEditCustomerPhone(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-[#FAF8F5] text-right focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+              <div>
+                <label className="block text-[#B5B0A6] mb-1">المحافظة *</label>
+                <input
+                  type="text"
+                  required
+                  value={editCity}
+                  onChange={(e) => setEditCity(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+              <div>
+                <label className="block text-[#B5B0A6] mb-1">الإجمالي (ل.س) *</label>
+                <input
+                  type="number"
+                  min={1}
+                  required
+                  value={editTotalAmount}
+                  onChange={(e) => setEditTotalAmount(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-[#D4AF37] font-bold tabular-nums focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block text-[#B5B0A6] mb-1">العنوان التفصيلي *</label>
+                <input
+                  type="text"
+                  required
+                  value={editAddress}
+                  onChange={(e) => setEditAddress(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+              <div>
+                <label className="block text-[#B5B0A6] mb-1">حالة الطلب</label>
+                <select
+                  value={editStatus}
+                  onChange={(e) => setEditStatus(e.target.value as OrderStatus)}
+                  className="w-full h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
+                >
+                  {STATUS_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[#B5B0A6] mb-1">ملاحظات</label>
+                <textarea
+                  rows={2}
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  className="w-full p-3 rounded-xl bg-[#19191F] border border-white/10 text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingOrder(null)}
+                className="min-h-[40px] px-4 rounded-xl bg-[#19191F] border border-white/10 text-xs text-[#B5B0A6]"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={savingEdit}
+                className="min-h-[40px] px-5 rounded-xl bg-[#D4AF37] text-[#0A0A0C] text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#E5C76B] disabled:opacity-60"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{savingEdit ? 'جاري الحفظ...' : 'حفظ التعديلات'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Manager-Only Delete Order Confirmation */}
+      <ConfirmDeleteModal
+        open={Boolean(isManager && deletingOrder)}
+        title={`حذف الطلب ${deletingOrder?.orderNumber || ''}`}
+        description="سيؤدي حذف الطلب إلى إزالته نهائياً مع كافة إثباتات التحويل المرتبطة به."
+        checkboxLabel="إرجاع الكميات المخصومة إلى المخزون المتاح (إن كانت مخصومة مسبقاً)"
+        defaultCheckboxChecked
+        loading={deletingBusy}
+        onCancel={() => setDeletingOrder(null)}
+        onConfirm={handleConfirmDelete}
+      />
 
       {/* Printable Order Receipt Modal */}
       <OrderReceiptModal

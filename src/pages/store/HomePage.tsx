@@ -6,6 +6,7 @@ import { Product } from '../../types';
 import { isProductSizeAvailable } from '../../config/storeConfig';
 import { ProductCard } from '../../components/common/ProductCard';
 import { SafeImage } from '../../components/common/SafeImage';
+import { PWAInstallButton } from '../../components/common/PWAInstallButton';
 
 const HERO_IMAGE = '/src/assets/images/hero_picasso_luxury_1795970663251.jpg';
 const QUICK_SHOE_SIZES = ['36', '37', '38', '39', '40', '41'];
@@ -125,6 +126,9 @@ export const HomePage: React.FC = () => {
           </div>
         </div>
       </section>
+
+      {/* Non-intrusive PWA Install Banner */}
+      <PWAInstallButton variant="banner" />
 
       {/* 2. Quick Size Bar (Filter shoes available in customer's size immediately) */}
       <section className="py-6 border-b border-white/[0.06] bg-[#0D0D10]">

@@ -1432,7 +1432,7 @@ export async function fetchCustomersForAdmin(): Promise<CustomerSummary[]> {
   if (!supabase) return [];
   const { data: profilesData, error: profErr } = await supabase
     .from('profiles')
-    .select('id, full_name, email, phone, city, created_at')
+    .select('id, full_name, email, phone, city, address, preferred_size, created_at')
     .order('created_at', { ascending: false });
 
   if (profErr || !profilesData) return [];
@@ -1459,6 +1459,8 @@ export async function fetchCustomersForAdmin(): Promise<CustomerSummary[]> {
       email: p.email || '—',
       phone: p.phone || '—',
       city: p.city || 'حلب',
+      address: p.address || '',
+      preferredSize: p.preferred_size || '',
       ordersCount: stats.count,
       totalSpent: stats.total,
       joinedAt: String(p.created_at).slice(0, 10),
@@ -1688,19 +1690,70 @@ export async function updateStockAlertStatusInDb(
 export async function recordInStoreSaleInDb(payload: {
   variantId: string;
   quantity: number;
+  unitPrice?: number;
+  defaultUnitPrice?: number;
   customerName?: string;
   customerPhone?: string;
   notes?: string;
 }): Promise<Order> {
   if (!supabase) throw new Error('Supabase غير مهيأ');
+  const hasCustomPrice =
+    typeof payload.unitPrice === 'number' &&
+    payload.unitPrice > 0 &&
+    payload.unitPrice !== payload.defaultUnitPrice;
+
   const { data, error } = await supabase.rpc('record_in_store_sale', {
     p_variant_id: payload.variantId,
     p_quantity: payload.quantity,
     p_customer_name: payload.customerName?.trim() || 'زبونة المحل',
     p_customer_phone: payload.customerPhone?.trim() || '—',
     p_notes: payload.notes?.trim() || '',
+    p_unit_price:
+      typeof payload.unitPrice === 'number' && payload.unitPrice > 0
+        ? Math.round(payload.unitPrice)
+        : null,
   });
-  if (error || !data) throw new Error(error?.message || 'تعذر تثبيت البيع المباشر');
+
+  if (error) {
+    const isMissingRpc =
+      error.code === 'PGRST202' ||
+      /could not find the function|schema cache|does not exist/i.test(error.message || '');
+    if (isMissingRpc) {
+      if (hasCustomPrice) {
+        throw new Error(
+          'لتثبيت سعر مخفض/مخصص في البيع المباشر، يرجى تشغيل تحديث SQL الجديد في محرر Supabase أولاً.'
+        );
+      }
+      const fallback = await supabase.rpc('record_in_store_sale', {
+        p_variant_id: payload.variantId,
+        p_quantity: payload.quantity,
+        p_customer_name: payload.customerName?.trim() || 'زبونة المحل',
+        p_customer_phone: payload.customerPhone?.trim() || '—',
+        p_notes: payload.notes?.trim() || '',
+      });
+      if (fallback.error || !fallback.data) {
+        throw new Error(fallback.error?.message || 'تعذر تثبيت البيع المباشر');
+      }
+      const row = fallback.data;
+      return {
+        id: String(row.id),
+        orderNumber: String(row.order_number),
+        channel: 'in_store',
+        customerName: String(row.customer_name),
+        customerPhone: String(row.customer_phone),
+        city: String(row.city),
+        address: String(row.address),
+        notes: row.notes ? String(row.notes) : undefined,
+        totalAmount: Number(row.total_amount),
+        status: 'delivered',
+        createdAt: formatDbTimestamp(String(row.created_at)),
+        items: [],
+      };
+    }
+    throw new Error(error.message || 'تعذر تثبيت البيع المباشر');
+  }
+
+  if (!data) throw new Error('تعذر تثبيت البيع المباشر');
 
   return {
     id: String(data.id),
@@ -1741,5 +1794,263 @@ export async function fetchInventoryMovementsFromDb(): Promise<InventoryMovement
     note: String(row.note || ''),
     createdAt: formatDbTimestamp(String(row.created_at)),
   }));
+}
+
+// ---------------------------------------------------------------------
+// Manager-Only Full Edit & Delete Operations Across All Admin Sections
+// ---------------------------------------------------------------------
+
+function formatManagerRpcError(err: { code?: string; message?: string } | null, fallbackMsg: string): string {
+  if (!err) return fallbackMsg;
+  if (
+    err.code === 'PGRST202' ||
+    /could not find the function|schema cache|does not exist/i.test(err.message || '')
+  ) {
+    return 'يرجى تشغيل تحديث SQL الخاص بصلاحيات المدير الشاملة في محرر قاعدة البيانات Supabase أولاً.';
+  }
+  if (/Manager permission required/i.test(err.message || '')) {
+    return 'هذا الإجراء متاح لحساب المدير العام فقط.';
+  }
+  return err.message || fallbackMsg;
+}
+
+export async function adminUpdateOrderDetailsInDb(payload: {
+  orderId: string;
+  customerName: string;
+  customerPhone: string;
+  city: string;
+  address: string;
+  notes: string;
+  totalAmount: number;
+}): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { error } = await supabase.rpc('admin_update_order_details', {
+    p_order_id: payload.orderId,
+    p_customer_name: payload.customerName.trim(),
+    p_customer_phone: payload.customerPhone.trim(),
+    p_city: payload.city.trim(),
+    p_address: payload.address.trim(),
+    p_notes: payload.notes.trim(),
+    p_total_amount: Math.max(1, Math.round(payload.totalAmount)),
+  });
+  if (error) throw new Error(formatManagerRpcError(error, 'تعذر تعديل بيانات الطلب'));
+}
+
+export async function adminDeleteOrderInDb(
+  orderId: string,
+  restoreStock = false
+): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { error } = await supabase.rpc('admin_delete_order', {
+    p_order_id: orderId,
+    p_restore_stock: restoreStock,
+  });
+  if (error) throw new Error(formatManagerRpcError(error, 'تعذر حذف الطلب'));
+}
+
+export async function adminUpdateTransferProofInDb(payload: {
+  proofId: string;
+  amountSyp: number;
+  senderName?: string;
+  senderPhone?: string;
+  transactionRef?: string;
+  rejectionReason?: string;
+}): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { error } = await supabase.rpc('admin_update_transfer_proof', {
+    p_proof_id: payload.proofId,
+    p_amount_syp: Math.max(1, Math.round(payload.amountSyp)),
+    p_sender_name: payload.senderName?.trim() || null,
+    p_sender_phone: payload.senderPhone?.trim() || null,
+    p_transaction_ref: payload.transactionRef?.trim() || null,
+    p_rejection_reason: payload.rejectionReason?.trim() || null,
+  });
+  if (error) throw new Error(formatManagerRpcError(error, 'تعذر تعديل بيانات إثبات التحويل'));
+}
+
+export async function adminDeleteTransferProofInDb(proofId: string): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { error } = await supabase.rpc('admin_delete_transfer_proof', {
+    p_proof_id: proofId,
+  });
+  if (error) throw new Error(formatManagerRpcError(error, 'تعذر حذف إثبات التحويل'));
+}
+
+export async function adminUpdateReservationDetailsInDb(payload: {
+  reservationId: string;
+  customerName: string;
+  customerPhone: string;
+  pickupBranch: string;
+}): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { error } = await supabase.rpc('admin_update_reservation_details', {
+    p_reservation_id: payload.reservationId,
+    p_customer_name: payload.customerName.trim(),
+    p_customer_phone: payload.customerPhone.trim(),
+    p_pickup_address: payload.pickupBranch.trim(),
+  });
+  if (error) throw new Error(formatManagerRpcError(error, 'تعذر تعديل بيانات الحجز'));
+}
+
+export async function adminDeleteReservationInDb(reservationId: string): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { error } = await supabase.rpc('admin_delete_reservation', {
+    p_reservation_id: reservationId,
+  });
+  if (error) throw new Error(formatManagerRpcError(error, 'تعذر حذف الحجز'));
+}
+
+export async function adminUpdateProductColorInDb(payload: {
+  colorId: string;
+  name: string;
+  hex: string;
+}): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { error } = await supabase.rpc('admin_update_product_color', {
+    p_color_id: payload.colorId,
+    p_name: payload.name.trim(),
+    p_hex: payload.hex.trim(),
+  });
+  if (error) throw new Error(formatManagerRpcError(error, 'تعذر تعديل اللون'));
+}
+
+export async function adminDeleteProductColorInDb(colorId: string): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { error } = await supabase.rpc('admin_delete_product_color', {
+    p_color_id: colorId,
+  });
+  if (error) throw new Error(formatManagerRpcError(error, 'تعذر حذف اللون'));
+}
+
+export async function adminDeleteProductVariantInDb(variantId: string): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { error } = await supabase.rpc('admin_delete_product_variant', {
+    p_variant_id: variantId,
+  });
+  if (error) throw new Error(formatManagerRpcError(error, 'تعذر حذف المقاس من المخزون'));
+}
+
+export async function adminUpdateInventoryMovementInDb(payload: {
+  movementId: string;
+  movementType: InventoryMovementType;
+  quantityDelta: number;
+  unitPriceSyp: number;
+  note: string;
+}): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { error } = await supabase.rpc('admin_update_inventory_movement', {
+    p_movement_id: payload.movementId,
+    p_movement_type: payload.movementType,
+    p_quantity_delta: Math.round(payload.quantityDelta),
+    p_unit_price_syp: Math.max(0, Math.round(payload.unitPriceSyp)),
+    p_note: payload.note.trim(),
+  });
+  if (error) throw new Error(formatManagerRpcError(error, 'تعذر تعديل سجل حركة المخزون'));
+}
+
+export async function adminDeleteInventoryMovementInDb(movementId: string): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { error } = await supabase.rpc('admin_delete_inventory_movement', {
+    p_movement_id: movementId,
+  });
+  if (error) throw new Error(formatManagerRpcError(error, 'تعذر حذف سجل حركة المخزون'));
+}
+
+export async function adminUpdateCustomerProfileInDb(payload: {
+  userId: string;
+  fullName: string;
+  phone: string;
+  city: string;
+  address?: string;
+  preferredSize?: string;
+}): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { error } = await supabase.rpc('admin_update_customer_profile', {
+    p_user_id: payload.userId,
+    p_full_name: payload.fullName.trim(),
+    p_phone: payload.phone.trim(),
+    p_city: payload.city.trim(),
+    p_address: payload.address?.trim() || '',
+    p_preferred_size: payload.preferredSize?.trim() || '',
+  });
+  if (error) throw new Error(formatManagerRpcError(error, 'تعذر تعديل بيانات العميلة'));
+}
+
+export async function adminDeleteCustomerProfileInDb(userId: string): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { error } = await supabase.rpc('admin_delete_customer_profile', {
+    p_user_id: userId,
+  });
+  if (error) throw new Error(formatManagerRpcError(error, 'تعذر حذف ملف العميلة'));
+}
+
+export async function adminUpdateStaffMemberInDb(payload: {
+  staffId: string;
+  fullName: string;
+  phone: string;
+  role: AdminRole;
+  active: boolean;
+}): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { error } = await supabase.rpc('admin_update_staff_member', {
+    p_staff_id: payload.staffId,
+    p_full_name: payload.fullName.trim(),
+    p_phone: payload.phone.trim(),
+    p_role: payload.role,
+    p_is_active: payload.active,
+  });
+  if (error) throw new Error(formatManagerRpcError(error, 'تعذر تعديل بيانات العضو الإداري'));
+}
+
+export async function adminDeleteStaffMemberInDb(staffId: string): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { error } = await supabase.rpc('admin_delete_staff_member', {
+    p_staff_id: staffId,
+  });
+  if (error) throw new Error(formatManagerRpcError(error, 'تعذر حذف العضو الإداري'));
+}
+
+export async function adminClearAllStaffNotificationsInDb(): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { error } = await supabase.rpc('admin_clear_all_staff_notifications');
+  if (error) throw new Error(formatManagerRpcError(error, 'تعذر حذف جميع الإشعارات'));
+}
+
+export async function adminDeleteAuditLogInDb(logId: string): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { error } = await supabase.rpc('admin_delete_audit_log', {
+    p_log_id: logId,
+  });
+  if (error) throw new Error(formatManagerRpcError(error, 'تعذر حذف سجل الرقابة'));
+}
+
+export async function adminClearAuditLogsInDb(): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { error } = await supabase.rpc('admin_clear_audit_logs');
+  if (error) throw new Error(formatManagerRpcError(error, 'تعذر مسح سجل الرقابة'));
+}
+
+export async function adminUpdateStockAlertInDb(payload: {
+  alertId: string;
+  contactPhone: string;
+  sizeLabel: string;
+  status: StockAlert['status'];
+}): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { error } = await supabase.rpc('admin_update_stock_alert', {
+    p_alert_id: payload.alertId,
+    p_contact_phone: payload.contactPhone.trim(),
+    p_size_label: payload.sizeLabel.trim(),
+    p_status: payload.status,
+  });
+  if (error) throw new Error(formatManagerRpcError(error, 'تعذر تعديل طلب التنبيه'));
+}
+
+export async function adminDeleteStockAlertInDb(alertId: string): Promise<void> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const { error } = await supabase.rpc('admin_delete_stock_alert', {
+    p_alert_id: alertId,
+  });
+  if (error) throw new Error(formatManagerRpcError(error, 'تعذر حذف طلب التنبيه'));
 }
 

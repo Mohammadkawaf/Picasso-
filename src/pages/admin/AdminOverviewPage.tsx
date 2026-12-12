@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import {
   ShoppingBag,
@@ -13,15 +13,22 @@ import {
   MessageCircle,
   Check,
   Ruler,
+  Pencil,
+  Trash2,
+  Save,
+  X,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { formatSYP } from '../../utils/currency';
 import { buildStoreWhatsAppSupportUrl } from '../../config/storeConfig';
 import { getNotificationTargetRoute } from '../../components/common/NotificationCenter';
-import { AdminRole } from '../../types';
+import { AdminRole, StockAlert } from '../../types';
+import { ConfirmDeleteModal } from '../../components/common/ConfirmDeleteModal';
 
 export const AdminOverviewPage: React.FC = () => {
   const { role } = useOutletContext<{ role: AdminRole }>();
+  const isManager = role === 'manager';
+
   const {
     products,
     orders,
@@ -32,7 +39,20 @@ export const AdminOverviewPage: React.FC = () => {
     serverClockOffsetMs,
     markNotificationRead,
     updateStockAlertStatus,
+    updateStockAlertDetails,
+    deleteStockAlert,
+    showToast,
   } = useStore();
+
+  // Manager-only Edit / Delete states for stock alerts
+  const [editingAlert, setEditingAlert] = useState<StockAlert | null>(null);
+  const [editPhone, setEditPhone] = useState('');
+  const [editSize, setEditSize] = useState('');
+  const [editAlertStatus, setEditAlertStatus] = useState<StockAlert['status']>('waiting');
+  const [savingAlert, setSavingAlert] = useState(false);
+
+  const [deletingAlert, setDeletingAlert] = useState<StockAlert | null>(null);
+  const [deletingAlertBusy, setDeletingAlertBusy] = useState(false);
 
   const confirmedStatuses = new Set(['paid', 'confirmed', 'shipping', 'delivered']);
 
@@ -84,6 +104,46 @@ export const AdminOverviewPage: React.FC = () => {
       .sort((a, b) => b[1] - a[1])
       .slice(0, 6);
   }, [orders]);
+
+  const openEditAlertModal = (alert: StockAlert) => {
+    if (!isManager) return;
+    setEditingAlert(alert);
+    setEditPhone(alert.contactPhone);
+    setEditSize(alert.sizeLabel || '');
+    setEditAlertStatus(alert.status);
+  };
+
+  const handleSaveAlertEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingAlert || !isManager) return;
+    if (!editPhone.trim()) {
+      showToast('يرجى إدخال رقم الهاتف للتنبيه', 'error');
+      return;
+    }
+    setSavingAlert(true);
+    try {
+      const ok = await updateStockAlertDetails({
+        alertId: editingAlert.id,
+        contactPhone: editPhone.trim(),
+        sizeLabel: editSize.trim(),
+        status: editAlertStatus,
+      });
+      if (ok) setEditingAlert(null);
+    } finally {
+      setSavingAlert(false);
+    }
+  };
+
+  const handleConfirmDeleteAlert = async () => {
+    if (!deletingAlert || !isManager) return;
+    setDeletingAlertBusy(true);
+    try {
+      await deleteStockAlert(deletingAlert.id);
+      setDeletingAlert(null);
+    } finally {
+      setDeletingAlertBusy(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -262,7 +322,7 @@ export const AdminOverviewPage: React.FC = () => {
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {alert.status === 'waiting' ? (
                       <>
                         <a
@@ -284,7 +344,32 @@ export const AdminOverviewPage: React.FC = () => {
                         </button>
                       </>
                     ) : (
-                      <span className="text-emerald-400 font-semibold">تم التنبيه</span>
+                      <span className="text-emerald-400 font-semibold">
+                        {alert.status === 'cancelled' ? 'ملغى' : 'تم التنبيه'}
+                      </span>
+                    )}
+
+                    {isManager && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openEditAlertModal(alert)}
+                          aria-label={`تعديل طلب التنبيه ${alert.contactPhone}`}
+                          className="min-h-[34px] px-2.5 rounded-lg bg-[#19191F] border border-white/15 text-[#D4AF37] font-semibold inline-flex items-center gap-1 hover:border-[#D4AF37]"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>تعديل</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeletingAlert(alert)}
+                          aria-label={`حذف طلب التنبيه ${alert.contactPhone}`}
+                          className="min-h-[34px] px-2.5 rounded-lg bg-[#19191F] border border-red-500/30 text-red-400 font-semibold inline-flex items-center gap-1 hover:bg-red-500/10"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>حذف</span>
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>
@@ -411,6 +496,100 @@ export const AdminOverviewPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Manager-Only Edit Stock Alert Modal */}
+      {isManager && editingAlert && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="تعديل طلب التنبيه"
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <form
+            onSubmit={handleSaveAlertEdit}
+            className="max-w-md w-full rounded-2xl bg-[#121216] border border-[#D4AF37]/35 p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-[#FAF8F5]">
+                تعديل طلب التنبيه — {editingAlert.productName || 'منتج'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setEditingAlert(null)}
+                aria-label="إغلاق نافذة التعديل"
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#B5B0A6] hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block text-[#B5B0A6] mb-1">رقم هاتف التواصل *</label>
+                <input
+                  type="tel"
+                  dir="ltr"
+                  required
+                  value={editPhone}
+                  onChange={(e) => setEditPhone(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-[#FAF8F5] text-right focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+              <div>
+                <label className="block text-[#B5B0A6] mb-1">المقاس المطلوب</label>
+                <input
+                  type="text"
+                  value={editSize}
+                  onChange={(e) => setEditSize(e.target.value)}
+                  placeholder="مثال: 38 (اتركيه فارغاً إذا كان قياسياً)"
+                  className="w-full h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-[#FAF8F5] tabular-nums focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+              <div>
+                <label className="block text-[#B5B0A6] mb-1">الحالة</label>
+                <select
+                  value={editAlertStatus}
+                  onChange={(e) => setEditAlertStatus(e.target.value as StockAlert['status'])}
+                  className="w-full h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
+                >
+                  <option value="waiting">قيد الانتظار</option>
+                  <option value="notified">تم التنبيه</option>
+                  <option value="cancelled">ملغى</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingAlert(null)}
+                className="min-h-[40px] px-4 rounded-xl bg-[#19191F] border border-white/10 text-xs text-[#B5B0A6]"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={savingAlert}
+                className="min-h-[40px] px-5 rounded-xl bg-[#D4AF37] text-[#0A0A0C] text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#E5C76B] disabled:opacity-60"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{savingAlert ? 'جاري الحفظ...' : 'حفظ التعديلات'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Manager-Only Delete Stock Alert Confirmation */}
+      <ConfirmDeleteModal
+        open={Boolean(isManager && deletingAlert)}
+        title="حذف طلب التنبيه"
+        description={`هل تريدين حذف طلب التنبيه للرقم (${deletingAlert?.contactPhone || ''}) على منتج «${deletingAlert?.productName || ''}» نهائياً؟`}
+        loading={deletingAlertBusy}
+        onCancel={() => setDeletingAlert(null)}
+        onConfirm={handleConfirmDeleteAlert}
+      />
     </div>
   );
 };
+

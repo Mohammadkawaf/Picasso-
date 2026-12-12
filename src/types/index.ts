@@ -267,6 +267,8 @@ export interface CustomerSummary {
   email: string;
   phone: string;
   city: string;
+  address?: string;
+  preferredSize?: string;
   ordersCount: number;
   totalSpent: number;
   joinedAt: string;

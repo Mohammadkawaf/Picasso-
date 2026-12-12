@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useOutletContext } from 'react-router-dom';
 import {
   Bell,
   Check,
@@ -14,20 +14,26 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
+import { AdminRole } from '../../types';
 import {
   getNotificationCategoryLabel,
   getNotificationTargetRoute,
 } from '../../components/common/NotificationCenter';
+import { ConfirmDeleteModal } from '../../components/common/ConfirmDeleteModal';
 
 type NotificationFilter = 'all' | 'unread' | 'orders' | 'transfers' | 'reservations' | 'stock';
 
 export const AdminNotificationsPage: React.FC = () => {
+  const { role } = useOutletContext<{ role: AdminRole }>();
+  const isManager = role === 'manager';
+
   const {
     notifications,
     markNotificationRead,
     markAllNotificationsRead,
     deleteNotification,
     clearReadNotifications,
+    clearAllNotifications,
     notificationSoundEnabled,
     toggleNotificationSound,
     requestBrowserNotifications,
@@ -35,6 +41,8 @@ export const AdminNotificationsPage: React.FC = () => {
 
   const [filter, setFilter] = useState<NotificationFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [clearingAll, setClearingAll] = useState(false);
 
   const unreadCount = useMemo(
     () => notifications.filter((n) => !n.isRead).length,
@@ -92,6 +100,17 @@ export const AdminNotificationsPage: React.FC = () => {
     { id: 'reservations', label: 'الحجوزات' },
     { id: 'stock', label: 'المخزون' },
   ];
+
+  const handleConfirmClearAll = async () => {
+    if (!isManager) return;
+    setClearingAll(true);
+    try {
+      await clearAllNotifications();
+      setConfirmClearAll(false);
+    } finally {
+      setClearingAll(false);
+    }
+  };
 
   const renderIcon = (type: string) => {
     if (type === 'transfer_proof' || type === 'transfer_submitted') {
@@ -160,6 +179,17 @@ export const AdminNotificationsPage: React.FC = () => {
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>حذف المقروءة ({readCount})</span>
+            </button>
+          )}
+
+          {isManager && notifications.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setConfirmClearAll(true)}
+              className="min-h-[40px] px-3.5 rounded-xl bg-[#19191F] border border-red-500/30 text-xs font-semibold text-red-400 hover:bg-red-500/10 inline-flex items-center gap-1.5 transition-colors"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>حذف الكل ({notifications.length})</span>
             </button>
           )}
         </div>
@@ -288,6 +318,18 @@ export const AdminNotificationsPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Manager-Only Clear All Notifications Confirmation */}
+      <ConfirmDeleteModal
+        open={Boolean(isManager && confirmClearAll)}
+        title="حذف جميع الإشعارات الإدارية"
+        description={`سيتم مسح كافة الإشعارات الإدارية (${notifications.length} إشعاراً) المقروءة وغير المقروءة نهائياً من السجل.`}
+        confirmLabel="حذف الكل نهائياً"
+        loading={clearingAll}
+        onCancel={() => setConfirmClearAll(false)}
+        onConfirm={handleConfirmClearAll}
+      />
     </div>
   );
 };
+

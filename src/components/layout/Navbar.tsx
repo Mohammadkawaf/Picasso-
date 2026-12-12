@@ -158,9 +158,7 @@ export const Navbar: React.FC = () => {
 
           {/* Action Icons Zone */}
           <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
-            <div className="hidden lg:block">
-              <PWAInstallButton variant="compact" />
-            </div>
+            <PWAInstallButton variant="compact" />
 
             <button
               type="button"

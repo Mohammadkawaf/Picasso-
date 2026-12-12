@@ -9,6 +9,7 @@ import {
   Category,
   CustomerSummary,
   InventoryMovement,
+  InventoryMovementType,
   Order,
   Product,
   ProductColor,
@@ -47,6 +48,26 @@ import {
   addProductImageInDb,
   addStaffInDb,
   adjustProductStockInDb,
+  adminClearAllStaffNotificationsInDb,
+  adminClearAuditLogsInDb,
+  adminDeleteAuditLogInDb,
+  adminDeleteCustomerProfileInDb,
+  adminDeleteInventoryMovementInDb,
+  adminDeleteOrderInDb,
+  adminDeleteProductColorInDb,
+  adminDeleteProductVariantInDb,
+  adminDeleteReservationInDb,
+  adminDeleteStaffMemberInDb,
+  adminDeleteStockAlertInDb,
+  adminDeleteTransferProofInDb,
+  adminUpdateCustomerProfileInDb,
+  adminUpdateInventoryMovementInDb,
+  adminUpdateOrderDetailsInDb,
+  adminUpdateProductColorInDb,
+  adminUpdateReservationDetailsInDb,
+  adminUpdateStaffMemberInDb,
+  adminUpdateStockAlertInDb,
+  adminUpdateTransferProofInDb,
   assignStaffByEmailInDb,
   cancelReservationInDb,
   clearReadNotificationsInDb,
@@ -189,9 +210,17 @@ interface StoreContextValue {
     contactPhone: string;
   }) => Promise<boolean>;
   updateStockAlertStatus: (alertId: string, status: StockAlert['status']) => Promise<void> | void;
+  updateStockAlertDetails: (payload: {
+    alertId: string;
+    contactPhone: string;
+    sizeLabel: string;
+    status: StockAlert['status'];
+  }) => Promise<boolean>;
+  deleteStockAlert: (alertId: string) => Promise<void> | void;
   recordInStoreSale: (payload: {
     variantId: string;
     quantity: number;
+    unitPrice?: number;
     customerName?: string;
     customerPhone?: string;
     notes?: string;
@@ -201,6 +230,7 @@ interface StoreContextValue {
   updateProduct: (product: Product) => Promise<void> | void;
   adjustProductStock: (productId: string, delta: number) => Promise<void> | void;
   updateVariantStock: (variantId: string, stockQuantity: number) => Promise<void> | void;
+  deleteProductVariant: (variantId: string) => Promise<void> | void;
   saveProductVariants: (
     productId: string,
     entries: Array<{ colorId: string; sizeLabel?: string; stockQuantity: number }>
@@ -212,6 +242,21 @@ interface StoreContextValue {
     imageUrl?: string;
     initialStock?: number;
   }) => Promise<void> | void;
+  updateProductColor: (payload: {
+    productId: string;
+    colorId: string;
+    name: string;
+    hex: string;
+  }) => Promise<boolean>;
+  deleteProductColor: (productId: string, colorId: string) => Promise<void> | void;
+  updateInventoryMovement: (payload: {
+    movementId: string;
+    movementType: InventoryMovementType;
+    quantityDelta: number;
+    unitPriceSyp: number;
+    note: string;
+  }) => Promise<boolean>;
+  deleteInventoryMovement: (movementId: string) => Promise<void> | void;
   addProductImage: (payload: {
     productId: string;
     imageUrl: string;
@@ -236,7 +281,26 @@ interface StoreContextValue {
   }) => Promise<void> | void;
   deleteCategory: (categoryId: string) => Promise<void> | void;
   updateOrderStatus: (orderId: string, status: Order['status']) => Promise<void> | void;
+  updateOrderDetails: (payload: {
+    orderId: string;
+    customerName: string;
+    customerPhone: string;
+    city: string;
+    address: string;
+    notes: string;
+    totalAmount: number;
+    status?: Order['status'];
+  }) => Promise<boolean>;
+  deleteOrder: (orderId: string, restoreStock?: boolean) => Promise<void> | void;
   updateReservationStatus: (reservationId: string, status: Reservation['status']) => Promise<void> | void;
+  updateReservationDetails: (payload: {
+    reservationId: string;
+    customerName: string;
+    customerPhone: string;
+    pickupBranch: string;
+    status?: Reservation['status'];
+  }) => Promise<boolean>;
+  deleteReservation: (reservationId: string) => Promise<void> | void;
   shamCashSettings: ShamCashSettings;
   isShamCashReady: boolean;
   updateShamCashSettings: (settings: ShamCashSettings) => Promise<void> | void;
@@ -252,6 +316,24 @@ interface StoreContextValue {
   }) => Promise<TransferProof | null>;
   approveTransferProof: (proofId: string) => Promise<void> | void;
   rejectTransferProof: (proofId: string, reason: string) => Promise<void> | void;
+  updateTransferProofDetails: (payload: {
+    proofId: string;
+    amountSyp: number;
+    senderName?: string;
+    senderPhone?: string;
+    transactionRef?: string;
+    rejectionReason?: string;
+  }) => Promise<boolean>;
+  deleteTransferProof: (proofId: string) => Promise<void> | void;
+  updateCustomerProfile: (payload: {
+    userId: string;
+    fullName: string;
+    phone: string;
+    city: string;
+    address?: string;
+    preferredSize?: string;
+  }) => Promise<boolean>;
+  deleteCustomerProfile: (userId: string) => Promise<void> | void;
   addStaffMember: (payload: {
     fullName: string;
     email: string;
@@ -265,7 +347,18 @@ interface StoreContextValue {
     phone?: string;
   }) => Promise<boolean>;
   updateStaffRole: (staffId: string, role: AdminRole) => Promise<void> | void;
+  updateStaffMember: (payload: {
+    staffId: string;
+    fullName: string;
+    phone: string;
+    role: AdminRole;
+    active: boolean;
+  }) => Promise<boolean>;
+  deleteStaffMember: (staffId: string) => Promise<void> | void;
   toggleStaffActive: (id: string) => Promise<void> | void;
+  clearAllNotifications: () => Promise<void> | void;
+  deleteAuditLog: (logId: string) => Promise<void> | void;
+  clearAuditLogs: () => Promise<void> | void;
 }
 
 const StoreContext = createContext<StoreContextValue | undefined>(undefined);
@@ -1286,22 +1379,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const recordInStoreSale = async (payload: {
     variantId: string;
     quantity: number;
+    unitPrice?: number;
     customerName?: string;
     customerPhone?: string;
     notes?: string;
   }): Promise<Order | null> => {
-    if (isSupabaseEnabled) {
-      try {
-        const order = await recordInStoreSaleInDb(payload);
-        await hydrateFromSupabase();
-        showToast(`تم تثبيت البيع المباشر (${order.orderNumber}) وخصم المخزون`, 'success');
-        return order;
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : 'تعذر تثبيت البيع المباشر', 'error');
-        return null;
-      }
-    }
-
     let matchedProduct: Product | undefined;
     let matchedVariantName = '';
     let matchedSize = '';
@@ -1314,6 +1396,45 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         break;
       }
     }
+
+    const effectiveUnitPrice =
+      typeof payload.unitPrice === 'number' && payload.unitPrice > 0
+        ? Math.round(payload.unitPrice)
+        : matchedProduct?.price || 0;
+
+    if (isSupabaseEnabled) {
+      try {
+        const order = await recordInStoreSaleInDb({
+          ...payload,
+          unitPrice: effectiveUnitPrice > 0 ? effectiveUnitPrice : undefined,
+          defaultUnitPrice: matchedProduct?.price,
+        });
+        await hydrateFromSupabase();
+        const enrichedOrder: Order =
+          order.items.length > 0 || !matchedProduct
+            ? order
+            : {
+                ...order,
+                items: [
+                  {
+                    productId: matchedProduct.id,
+                    productName: matchedProduct.name,
+                    colorName: matchedVariantName,
+                    size: matchedSize || undefined,
+                    quantity: payload.quantity,
+                    unitPrice: effectiveUnitPrice,
+                    image: matchedProduct.images[0],
+                  },
+                ],
+              };
+        showToast(`تم تثبيت البيع المباشر (${order.orderNumber}) وخصم المخزون`, 'success');
+        return enrichedOrder;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر تثبيت البيع المباشر', 'error');
+        return null;
+      }
+    }
+
     if (!matchedProduct) return null;
 
     const saleOrder: Order = {
@@ -1332,11 +1453,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           colorName: matchedVariantName,
           size: matchedSize || undefined,
           quantity: payload.quantity,
-          unitPrice: matchedProduct.price,
+          unitPrice: effectiveUnitPrice,
           image: matchedProduct.images[0],
         },
       ],
-      totalAmount: matchedProduct.price * payload.quantity,
+      totalAmount: effectiveUnitPrice * payload.quantity,
       status: 'delivered',
       createdAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
     };
@@ -1367,7 +1488,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         variantId: payload.variantId,
         movementType: 'in_store_sale',
         quantityDelta: -payload.quantity,
-        unitPriceSyp: matchedProduct!.price,
+        unitPriceSyp: effectiveUnitPrice,
         productNameSnapshot: matchedProduct!.name,
         variantLabelSnapshot: `${matchedVariantName}${matchedSize ? ` · ${matchedSize}` : ''}`,
         note: `بيع مباشر في المحل — فاتورة ${saleOrder.orderNumber}`,
@@ -2252,6 +2373,536 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     showToast('تم حذف الإشعارات المقروءة', 'info');
   };
 
+  const requireManagerRole = (): boolean => {
+    if (isSupabaseEnabled && staffRole !== 'manager') {
+      showToast('هذا الإجراء متاح للمدير العام فقط', 'error');
+      return false;
+    }
+    return true;
+  };
+
+  const updateOrderDetails = async (payload: {
+    orderId: string;
+    customerName: string;
+    customerPhone: string;
+    city: string;
+    address: string;
+    notes: string;
+    totalAmount: number;
+    status?: Order['status'];
+  }): Promise<boolean> => {
+    if (!requireManagerRole()) return false;
+    if (isSupabaseEnabled) {
+      try {
+        const existing = orders.find((o) => o.id === payload.orderId);
+        await adminUpdateOrderDetailsInDb(payload);
+        if (payload.status && existing && payload.status !== existing.status) {
+          await updateOrderStatusInDb(payload.orderId, payload.status);
+        }
+        await hydrateFromSupabase();
+        showToast('تم تحديث بيانات الطلب بنجاح', 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر تعديل الطلب', 'error');
+        return false;
+      }
+    }
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.id === payload.orderId
+          ? {
+              ...o,
+              customerName: payload.customerName,
+              customerPhone: payload.customerPhone,
+              city: payload.city,
+              address: payload.address,
+              notes: payload.notes,
+              totalAmount: payload.totalAmount,
+              status: payload.status || o.status,
+            }
+          : o
+      )
+    );
+    showToast('تم تحديث بيانات الطلب بنجاح', 'success');
+    return true;
+  };
+
+  const deleteOrder = async (orderId: string, restoreStock = false) => {
+    if (!requireManagerRole()) return;
+    if (isSupabaseEnabled) {
+      try {
+        await adminDeleteOrderInDb(orderId, restoreStock);
+        await hydrateFromSupabase();
+        showToast('تم حذف الطلب بنجاح', 'info');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر حذف الطلب', 'error');
+      }
+      return;
+    }
+    setOrders((prev) => prev.filter((o) => o.id !== orderId));
+    setTransferProofs((prev) => prev.filter((p) => p.orderId !== orderId));
+    showToast('تم حذف الطلب بنجاح', 'info');
+  };
+
+  const updateTransferProofDetails = async (payload: {
+    proofId: string;
+    amountSyp: number;
+    senderName?: string;
+    senderPhone?: string;
+    transactionRef?: string;
+    rejectionReason?: string;
+  }): Promise<boolean> => {
+    if (!requireManagerRole()) return false;
+    if (isSupabaseEnabled) {
+      try {
+        await adminUpdateTransferProofInDb(payload);
+        await hydrateFromSupabase();
+        showToast('تم تعديل بيانات التحويل بنجاح', 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر تعديل بيانات التحويل', 'error');
+        return false;
+      }
+    }
+    setTransferProofs((prev) =>
+      prev.map((p) =>
+        p.id === payload.proofId
+          ? {
+              ...p,
+              amountSyp: payload.amountSyp,
+              senderName: payload.senderName || undefined,
+              senderPhone: payload.senderPhone || undefined,
+              transactionRef: payload.transactionRef || undefined,
+              rejectionReason: payload.rejectionReason || undefined,
+            }
+          : p
+      )
+    );
+    showToast('تم تعديل بيانات التحويل بنجاح', 'success');
+    return true;
+  };
+
+  const deleteTransferProof = async (proofId: string) => {
+    if (!requireManagerRole()) return;
+    if (isSupabaseEnabled) {
+      try {
+        await adminDeleteTransferProofInDb(proofId);
+        await hydrateFromSupabase();
+        showToast('تم حذف إثبات التحويل بنجاح', 'info');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر حذف إثبات التحويل', 'error');
+      }
+      return;
+    }
+    setTransferProofs((prev) => prev.filter((p) => p.id !== proofId));
+    showToast('تم حذف إثبات التحويل بنجاح', 'info');
+  };
+
+  const updateReservationDetails = async (payload: {
+    reservationId: string;
+    customerName: string;
+    customerPhone: string;
+    pickupBranch: string;
+    status?: Reservation['status'];
+  }): Promise<boolean> => {
+    if (!requireManagerRole()) return false;
+    if (isSupabaseEnabled) {
+      try {
+        const existing = reservations.find((r) => r.id === payload.reservationId);
+        await adminUpdateReservationDetailsInDb(payload);
+        if (payload.status && existing && payload.status !== existing.status) {
+          await updateReservationStatusInDb(payload.reservationId, payload.status);
+        }
+        await hydrateFromSupabase();
+        showToast('تم تعديل بيانات الحجز بنجاح', 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر تعديل الحجز', 'error');
+        return false;
+      }
+    }
+    setReservations((prev) =>
+      prev.map((r) =>
+        r.id === payload.reservationId
+          ? {
+              ...r,
+              customerName: payload.customerName,
+              customerPhone: payload.customerPhone,
+              pickupBranch: payload.pickupBranch,
+              status: payload.status || r.status,
+            }
+          : r
+      )
+    );
+    showToast('تم تعديل بيانات الحجز بنجاح', 'success');
+    return true;
+  };
+
+  const deleteReservation = async (reservationId: string) => {
+    if (!requireManagerRole()) return;
+    if (isSupabaseEnabled) {
+      try {
+        await adminDeleteReservationInDb(reservationId);
+        await hydrateFromSupabase();
+        showToast('تم حذف الحجز بنجاح', 'info');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر حذف الحجز', 'error');
+      }
+      return;
+    }
+    setReservations((prev) => prev.filter((r) => r.id !== reservationId));
+    showToast('تم حذف الحجز بنجاح', 'info');
+  };
+
+  const updateProductColor = async (payload: {
+    productId: string;
+    colorId: string;
+    name: string;
+    hex: string;
+  }): Promise<boolean> => {
+    if (!requireManagerRole()) return false;
+    if (isSupabaseEnabled) {
+      try {
+        await adminUpdateProductColorInDb(payload);
+        await hydrateFromSupabase();
+        showToast('تم تحديث اللون بنجاح', 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر تعديل اللون', 'error');
+        return false;
+      }
+    }
+    setProducts((prev) =>
+      prev.map((p) =>
+        p.id === payload.productId
+          ? {
+              ...p,
+              colors: p.colors.map((c) =>
+                c.id === payload.colorId ? { ...c, name: payload.name, hex: payload.hex } : c
+              ),
+              variants: p.variants?.map((v) =>
+                v.colorId === payload.colorId
+                  ? { ...v, colorName: payload.name, colorHex: payload.hex }
+                  : v
+              ),
+            }
+          : p
+      )
+    );
+    showToast('تم تحديث اللون بنجاح', 'success');
+    return true;
+  };
+
+  const deleteProductColor = async (productId: string, colorId: string) => {
+    if (!requireManagerRole()) return;
+    if (isSupabaseEnabled) {
+      try {
+        await adminDeleteProductColorInDb(colorId);
+        await hydrateFromSupabase();
+        showToast('تم حذف اللون ومتغيراته بنجاح', 'info');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر حذف اللون', 'error');
+      }
+      return;
+    }
+    setProducts((prev) =>
+      prev.map((p) => {
+        if (p.id !== productId) return p;
+        const nextColors = p.colors.filter((c) => c.id !== colorId);
+        const nextVariants = (p.variants || []).filter((v) => v.colorId !== colorId);
+        return {
+          ...p,
+          colors: nextColors,
+          variants: nextVariants,
+          stock: nextVariants.reduce((sum, v) => sum + v.availableQuantity, 0),
+        };
+      })
+    );
+    showToast('تم حذف اللون بنجاح', 'info');
+  };
+
+  const deleteProductVariant = async (variantId: string) => {
+    if (!requireManagerRole()) return;
+    if (isSupabaseEnabled) {
+      try {
+        await adminDeleteProductVariantInDb(variantId);
+        await hydrateFromSupabase();
+        showToast('تم حذف المقاس من المخزون بنجاح', 'info');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر حذف المقاس', 'error');
+      }
+      return;
+    }
+    setProducts((prev) =>
+      prev.map((p) => {
+        if (!p.variants?.some((v) => v.id === variantId)) return p;
+        const nextVariants = p.variants.filter((v) => v.id !== variantId);
+        return {
+          ...p,
+          variants: nextVariants,
+          stock: nextVariants.reduce((sum, v) => sum + v.availableQuantity, 0),
+        };
+      })
+    );
+    showToast('تم حذف المقاس من المخزون بنجاح', 'info');
+  };
+
+  const updateInventoryMovement = async (payload: {
+    movementId: string;
+    movementType: InventoryMovementType;
+    quantityDelta: number;
+    unitPriceSyp: number;
+    note: string;
+  }): Promise<boolean> => {
+    if (!requireManagerRole()) return false;
+    if (isSupabaseEnabled) {
+      try {
+        await adminUpdateInventoryMovementInDb(payload);
+        await hydrateFromSupabase();
+        showToast('تم تحديث سجل حركة المخزون بنجاح', 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر تعديل سجل المخزون', 'error');
+        return false;
+      }
+    }
+    setInventoryMovements((prev) =>
+      prev.map((m) =>
+        m.id === payload.movementId
+          ? {
+              ...m,
+              movementType: payload.movementType,
+              quantityDelta: payload.quantityDelta,
+              unitPriceSyp: payload.unitPriceSyp,
+              note: payload.note,
+            }
+          : m
+      )
+    );
+    showToast('تم تحديث سجل حركة المخزون بنجاح', 'success');
+    return true;
+  };
+
+  const deleteInventoryMovement = async (movementId: string) => {
+    if (!requireManagerRole()) return;
+    if (isSupabaseEnabled) {
+      try {
+        await adminDeleteInventoryMovementInDb(movementId);
+        await hydrateFromSupabase();
+        showToast('تم حذف سجل حركة المخزون', 'info');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر حذف سجل المخزون', 'error');
+      }
+      return;
+    }
+    setInventoryMovements((prev) => prev.filter((m) => m.id !== movementId));
+    showToast('تم حذف سجل حركة المخزون', 'info');
+  };
+
+  const updateCustomerProfile = async (payload: {
+    userId: string;
+    fullName: string;
+    phone: string;
+    city: string;
+    address?: string;
+    preferredSize?: string;
+  }): Promise<boolean> => {
+    if (!requireManagerRole()) return false;
+    if (isSupabaseEnabled) {
+      try {
+        await adminUpdateCustomerProfileInDb(payload);
+        await hydrateFromSupabase();
+        showToast('تم تعديل بيانات العميلة بنجاح', 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر تعديل بيانات العميلة', 'error');
+        return false;
+      }
+    }
+    setCustomers((prev) =>
+      prev.map((c) =>
+        c.id === payload.userId
+          ? {
+              ...c,
+              fullName: payload.fullName,
+              phone: payload.phone,
+              city: payload.city,
+              address: payload.address,
+              preferredSize: payload.preferredSize,
+            }
+          : c
+      )
+    );
+    showToast('تم تعديل بيانات العميلة بنجاح', 'success');
+    return true;
+  };
+
+  const deleteCustomerProfile = async (userId: string) => {
+    if (!requireManagerRole()) return;
+    if (isSupabaseEnabled) {
+      try {
+        await adminDeleteCustomerProfileInDb(userId);
+        await hydrateFromSupabase();
+        showToast('تم حذف ملف العميلة وسجلاتها المرتبطة', 'info');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر حذف ملف العميلة', 'error');
+      }
+      return;
+    }
+    setCustomers((prev) => prev.filter((c) => c.id !== userId));
+    showToast('تم حذف ملف العميلة بنجاح', 'info');
+  };
+
+  const updateStaffMember = async (payload: {
+    staffId: string;
+    fullName: string;
+    phone: string;
+    role: AdminRole;
+    active: boolean;
+  }): Promise<boolean> => {
+    if (!requireManagerRole()) return false;
+    if (isSupabaseEnabled) {
+      try {
+        await adminUpdateStaffMemberInDb(payload);
+        await hydrateFromSupabase();
+        showToast('تم تعديل بيانات العضو الإداري بنجاح', 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر تعديل العضو الإداري', 'error');
+        return false;
+      }
+    }
+    setStaffMembers((prev) =>
+      prev.map((m) =>
+        m.id === payload.staffId
+          ? {
+              ...m,
+              fullName: payload.fullName,
+              phone: payload.phone,
+              role: payload.role,
+              active: payload.active,
+            }
+          : m
+      )
+    );
+    showToast('تم تعديل بيانات العضو الإداري بنجاح', 'success');
+    return true;
+  };
+
+  const deleteStaffMember = async (staffId: string) => {
+    if (!requireManagerRole()) return;
+    if (isSupabaseEnabled) {
+      try {
+        await adminDeleteStaffMemberInDb(staffId);
+        await hydrateFromSupabase();
+        showToast('تم حذف العضو من فريق الإدارة', 'info');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر حذف العضو الإداري', 'error');
+      }
+      return;
+    }
+    setStaffMembers((prev) => prev.filter((m) => m.id !== staffId));
+    showToast('تم حذف العضو من فريق الإدارة', 'info');
+  };
+
+  const clearAllNotifications = async () => {
+    if (!requireManagerRole()) return;
+    if (isSupabaseEnabled) {
+      try {
+        await adminClearAllStaffNotificationsInDb();
+        await hydrateFromSupabase();
+        showToast('تم حذف جميع الإشعارات الإدارية', 'info');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر حذف جميع الإشعارات', 'error');
+      }
+      return;
+    }
+    setNotifications([]);
+    showToast('تم حذف جميع الإشعارات الإدارية', 'info');
+  };
+
+  const deleteAuditLog = async (logId: string) => {
+    if (!requireManagerRole()) return;
+    if (isSupabaseEnabled) {
+      try {
+        await adminDeleteAuditLogInDb(logId);
+        await hydrateFromSupabase();
+        showToast('تم حذف سجل الرقابة المحدد', 'info');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر حذف سجل الرقابة', 'error');
+      }
+      return;
+    }
+    setAuditLogs((prev) => prev.filter((l) => l.id !== logId));
+    showToast('تم حذف سجل الرقابة المحدد', 'info');
+  };
+
+  const clearAuditLogs = async () => {
+    if (!requireManagerRole()) return;
+    if (isSupabaseEnabled) {
+      try {
+        await adminClearAuditLogsInDb();
+        await hydrateFromSupabase();
+        showToast('تم مسح سجل الرقابة الإدارية بنجاح', 'info');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر مسح سجل الرقابة', 'error');
+      }
+      return;
+    }
+    setAuditLogs([]);
+    showToast('تم مسح سجل الرقابة الإدارية بنجاح', 'info');
+  };
+
+  const updateStockAlertDetails = async (payload: {
+    alertId: string;
+    contactPhone: string;
+    sizeLabel: string;
+    status: StockAlert['status'];
+  }): Promise<boolean> => {
+    if (!requireManagerRole()) return false;
+    if (isSupabaseEnabled) {
+      try {
+        await adminUpdateStockAlertInDb(payload);
+        await hydrateFromSupabase();
+        showToast('تم تحديث طلب التنبيه بنجاح', 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر تعديل طلب التنبيه', 'error');
+        return false;
+      }
+    }
+    setStockAlerts((prev) =>
+      prev.map((a) =>
+        a.id === payload.alertId
+          ? {
+              ...a,
+              contactPhone: payload.contactPhone,
+              sizeLabel: payload.sizeLabel,
+              status: payload.status,
+            }
+          : a
+      )
+    );
+    showToast('تم تحديث طلب التنبيه بنجاح', 'success');
+    return true;
+  };
+
+  const deleteStockAlert = async (alertId: string) => {
+    if (!requireManagerRole()) return;
+    if (isSupabaseEnabled) {
+      try {
+        await adminDeleteStockAlertInDb(alertId);
+        await hydrateFromSupabase();
+        showToast('تم حذف طلب التنبيه', 'info');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر حذف طلب التنبيه', 'error');
+      }
+      return;
+    }
+    setStockAlerts((prev) => prev.filter((a) => a.id !== alertId));
+    showToast('تم حذف طلب التنبيه', 'info');
+  };
+
   const canAccessAdmin = isSupabaseEnabled
     ? staffRole === 'manager' || staffRole === 'supervisor'
     : true;
@@ -2315,14 +2966,21 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         cancelReservation,
         submitStockAlert,
         updateStockAlertStatus,
+        updateStockAlertDetails,
+        deleteStockAlert,
         recordInStoreSale,
         addProduct,
         createProductMatrix,
         updateProduct,
         adjustProductStock,
         updateVariantStock,
+        deleteProductVariant,
         saveProductVariants,
         addProductColor,
+        updateProductColor,
+        deleteProductColor,
+        updateInventoryMovement,
+        deleteInventoryMovement,
         addProductImage,
         updateProductImageMeta,
         deleteProductImage,
@@ -2330,7 +2988,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         saveCategory,
         deleteCategory,
         updateOrderStatus,
+        updateOrderDetails,
+        deleteOrder,
         updateReservationStatus,
+        updateReservationDetails,
+        deleteReservation,
         shamCashSettings,
         isShamCashReady,
         updateShamCashSettings,
@@ -2340,10 +3002,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         submitTransferProof,
         approveTransferProof,
         rejectTransferProof,
+        updateTransferProofDetails,
+        deleteTransferProof,
+        updateCustomerProfile,
+        deleteCustomerProfile,
         addStaffMember,
         assignStaffByEmail,
         updateStaffRole,
+        updateStaffMember,
+        deleteStaffMember,
         toggleStaffActive,
+        clearAllNotifications,
+        deleteAuditLog,
+        clearAuditLogs,
       }}
     >
       {children}

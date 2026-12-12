@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { History, Lock, Search } from 'lucide-react';
+import { History, Lock, Search, Trash2 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
-import { AdminRole } from '../../types';
+import { AdminAuditLog, AdminRole } from '../../types';
+import { ConfirmDeleteModal } from '../../components/common/ConfirmDeleteModal';
 
 const ACTION_LABELS: Record<string, string> = {
   create_product: 'إضافة منتج جديد',
@@ -28,8 +29,11 @@ const ENTITY_LABELS: Record<string, string> = {
 
 export const AdminAuditLogsPage: React.FC = () => {
   const { role } = useOutletContext<{ role: AdminRole }>();
-  const { auditLogs } = useStore();
+  const { auditLogs, deleteAuditLog, clearAuditLogs } = useStore();
   const [query, setQuery] = useState('');
+  const [deletingLog, setDeletingLog] = useState<AdminAuditLog | null>(null);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [busy, setBusy] = useState(false);
 
   if (role !== 'manager') {
     return (
@@ -54,13 +58,47 @@ export const AdminAuditLogsPage: React.FC = () => {
       )
     : auditLogs;
 
+  const handleConfirmDeleteSingle = async () => {
+    if (!deletingLog) return;
+    setBusy(true);
+    try {
+      await deleteAuditLog(deletingLog.id);
+      setDeletingLog(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmClearAll = async () => {
+    setBusy(true);
+    try {
+      await clearAuditLogs();
+      setConfirmClearAll(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl sm:text-2xl font-bold text-[#FAF8F5]">سجل الرقابة الإدارية</h1>
-        <p className="text-xs sm:text-sm text-[#B5B0A6] mt-1">
-          توثيق تلقائي للعمليات الحساسة مثل مراجعة التحويلات وتعديل الطلبات والمخزون وترقية المشرفين.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-bold text-[#FAF8F5]">سجل الرقابة الإدارية</h1>
+          <p className="text-xs sm:text-sm text-[#B5B0A6] mt-1">
+            توثيق تلقائي للعمليات الحساسة مثل مراجعة التحويلات وتعديل الطلبات والمخزون وترقية المشرفين.
+          </p>
+        </div>
+
+        {auditLogs.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setConfirmClearAll(true)}
+            className="min-h-[40px] px-4 rounded-xl bg-[#19191F] border border-red-500/30 text-xs font-semibold text-red-400 hover:bg-red-500/10 inline-flex items-center gap-1.5 transition-colors"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>مسح سجل الرقابة ({auditLogs.length})</span>
+          </button>
+        )}
       </div>
 
       <div className="relative max-w-md">
@@ -84,12 +122,13 @@ export const AdminAuditLogsPage: React.FC = () => {
                 <th className="py-3.5 px-4 font-semibold">الإجراء</th>
                 <th className="py-3.5 px-4 font-semibold">العنصر</th>
                 <th className="py-3.5 px-4 font-semibold">التفاصيل</th>
+                <th className="py-3.5 px-4 font-semibold">إجراء</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06]">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-10 text-center text-xs text-[#7C776E]">
+                  <td colSpan={6} className="py-10 text-center text-xs text-[#7C776E]">
                     <div className="flex flex-col items-center gap-2">
                       <History className="w-6 h-6 text-[#7C776E]" />
                       <span>لا توجد سجلات رقابة مطابقة حالياً.</span>
@@ -126,6 +165,17 @@ export const AdminAuditLogsPage: React.FC = () => {
                     <td className="py-3.5 px-4 text-[11px] text-[#7C776E] max-w-xs truncate" dir="ltr">
                       {log.newData ? JSON.stringify(log.newData) : '—'}
                     </td>
+                    <td className="py-3.5 px-4">
+                      <button
+                        type="button"
+                        onClick={() => setDeletingLog(log)}
+                        aria-label={`حذف سجل ${ACTION_LABELS[log.action] || log.action}`}
+                        className="min-h-[34px] px-2.5 rounded-lg bg-[#19191F] border border-red-500/30 text-red-400 text-xs font-semibold inline-flex items-center gap-1 hover:bg-red-500/10 whitespace-nowrap"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>حذف</span>
+                      </button>
+                    </td>
                   </tr>
                 ))
               )}
@@ -133,6 +183,28 @@ export const AdminAuditLogsPage: React.FC = () => {
           </table>
         </div>
       </div>
+
+      {/* Delete Single Audit Log Confirmation */}
+      <ConfirmDeleteModal
+        open={Boolean(deletingLog)}
+        title="حذف سجل رقابة"
+        description={`هل تريدين حذف هذا السجل (${deletingLog ? ACTION_LABELS[deletingLog.action] || deletingLog.action : ''}) نهائياً من سجل الرقابة الإدارية؟`}
+        loading={busy}
+        onCancel={() => setDeletingLog(null)}
+        onConfirm={handleConfirmDeleteSingle}
+      />
+
+      {/* Clear All Audit Logs Confirmation */}
+      <ConfirmDeleteModal
+        open={confirmClearAll}
+        title="مسح سجل الرقابة الإدارية بالكامل"
+        description={`سيتم حذف كافة سجلات الرقابة الإدارية (${auditLogs.length} سجلاً) نهائياً ولا يمكن التراجع عن هذا الإجراء.`}
+        confirmLabel="مسح السجل بالكامل"
+        loading={busy}
+        onCancel={() => setConfirmClearAll(false)}
+        onConfirm={handleConfirmClearAll}
+      />
     </div>
   );
 };
+

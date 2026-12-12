@@ -17,6 +17,7 @@ import {
 import { useStore } from '../../context/StoreContext';
 import { isSyntheticAuthEmail } from '../../config/storeConfig';
 import { getNotificationTargetRoute } from '../../components/common/NotificationCenter';
+import { PWAInstallButton } from '../../components/common/PWAInstallButton';
 
 const SHOE_SIZES = ['36', '37', '38', '39', '40', '41'];
 
@@ -211,6 +212,9 @@ export const ProfilePage: React.FC = () => {
           <Heart className="w-6 h-6 text-[#D4AF37]" />
         </Link>
       </div>
+
+      {/* Permanent App Install Card for Customers */}
+      <PWAInstallButton variant="card" />
 
       {/* Profile Summary (Read-Only by default) / Edit Mode Toggle */}
       {!isEditing ? (

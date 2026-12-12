@@ -2086,13 +2086,15 @@ BEGIN
 END;
 $$;
 
--- تثبيت بيع مباشر داخل المحل (POS) — خصم فوري من المخزون وتسجيل طلب مكتمل وحركة مخزون
+-- تثبيت بيع مباشر داخل المحل (POS) — خصم فوري من المخزون وتسجيل طلب مكتمل وحركة مخزون (مع دعم تعديل السعر عند الخصم)
+DROP FUNCTION IF EXISTS public.record_in_store_sale(uuid, integer, text, text, text);
 CREATE OR REPLACE FUNCTION public.record_in_store_sale(
   p_variant_id uuid,
   p_quantity integer DEFAULT 1,
   p_customer_name text DEFAULT 'زبونة المحل',
   p_customer_phone text DEFAULT '—',
-  p_notes text DEFAULT ''
+  p_notes text DEFAULT '',
+  p_unit_price bigint DEFAULT NULL
 )
 RETURNS public.orders
 LANGUAGE plpgsql
@@ -2104,6 +2106,7 @@ DECLARE
   v_role public.admin_role_enum := public.current_staff_role();
   v_qty integer := GREATEST(1, COALESCE(p_quantity, 1));
   v_variant record;
+  v_effective_price bigint;
   v_img text;
   v_pickup text;
   v_order public.orders;
@@ -2141,6 +2144,11 @@ BEGIN
     RAISE EXCEPTION 'Insufficient available stock for in-store sale';
   END IF;
 
+  v_effective_price := CASE
+    WHEN p_unit_price IS NOT NULL AND p_unit_price > 0 THEN p_unit_price
+    ELSE v_variant.unit_price
+  END;
+
   UPDATE public.product_variants
   SET stock_quantity = stock_quantity - v_qty
   WHERE id = p_variant_id;
@@ -2167,7 +2175,7 @@ BEGIN
     'حلب',
     COALESCE(v_pickup, 'حلب – سيف الدولة – جانب ملبوسات النملات'),
     COALESCE(NULLIF(trim(p_notes), ''), 'بيع مباشر من نقطة بيع المتجر'),
-    v_variant.unit_price * v_qty,
+    v_effective_price * v_qty,
     'completed'
   )
   RETURNING * INTO v_order;
@@ -2182,7 +2190,7 @@ BEGIN
     v_order.id, v_variant.product_id, v_variant.variant_id,
     v_variant.product_name, v_variant.sku,
     v_variant.color_name, v_variant.color_hex, v_variant.size_label,
-    v_img, v_variant.unit_price, v_qty
+    v_img, v_effective_price, v_qty
   );
 
   INSERT INTO public.inventory_movements (
@@ -2191,9 +2199,10 @@ BEGIN
   )
   VALUES (
     v_variant.product_id, v_variant.variant_id, v_uid, 'in_store_sale',
-    -v_qty, v_variant.unit_price, v_variant.product_name,
+    -v_qty, v_effective_price, v_variant.product_name,
     trim(v_variant.color_name || COALESCE(' · ' || v_variant.size_label, '')),
-    'بيع مباشر في المحل — فاتورة ' || v_order.order_number
+    'بيع مباشر في المحل — فاتورة ' || v_order.order_number ||
+      CASE WHEN v_effective_price <> v_variant.unit_price THEN ' (سعر خاص)' ELSE '' END
   );
 
   IF (v_variant.stock_quantity - v_qty - v_variant.reserved_quantity) <= 2 THEN
@@ -2211,12 +2220,20 @@ BEGIN
   INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, new_data)
   VALUES (
     v_uid, v_role, 'in_store_sale', 'order', v_order.id::text,
-    jsonb_build_object('order_number', v_order.order_number, 'total', v_order.total_amount, 'qty', v_qty)
+    jsonb_build_object(
+      'order_number', v_order.order_number,
+      'total', v_order.total_amount,
+      'qty', v_qty,
+      'unit_price', v_effective_price,
+      'catalog_price', v_variant.unit_price
+    )
   );
 
   RETURN v_order;
 END;
 $$;
+
+GRANT EXECUTE ON FUNCTION public.record_in_store_sale(uuid, integer, text, text, text, bigint) TO authenticated;
 
 -- تعليم جميع الإشعارات كمقروءة (للعميلة أو الإدارة)
 CREATE OR REPLACE FUNCTION public.mark_all_notifications_read(p_scope text DEFAULT 'customer')
@@ -2438,6 +2455,743 @@ BEGIN
   RETURN v_product;
 END;
 $$;
+
+-- =====================================================================
+-- 6B. MANAGER-ONLY FULL EDIT & DELETE RPCs ACROSS ALL ADMIN SECTIONS
+-- =====================================================================
+
+-- تعديل بيانات طلب (للمدير العام فقط)
+CREATE OR REPLACE FUNCTION public.admin_update_order_details(
+  p_order_id uuid,
+  p_customer_name text,
+  p_customer_phone text,
+  p_city text,
+  p_address text,
+  p_notes text,
+  p_total_amount bigint
+)
+RETURNS public.orders
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_order public.orders;
+BEGIN
+  IF NOT public.is_manager() OR v_uid IS NULL THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  IF p_total_amount IS NULL OR p_total_amount <= 0 THEN
+    RAISE EXCEPTION 'Valid total amount is required';
+  END IF;
+
+  UPDATE public.orders
+  SET
+    customer_name = COALESCE(NULLIF(trim(p_customer_name), ''), customer_name),
+    customer_phone = COALESCE(NULLIF(trim(p_customer_phone), ''), customer_phone),
+    city = COALESCE(NULLIF(trim(p_city), ''), city),
+    address = COALESCE(NULLIF(trim(p_address), ''), address),
+    notes = COALESCE(trim(p_notes), ''),
+    total_amount = p_total_amount
+  WHERE id = p_order_id
+  RETURNING * INTO v_order;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Order not found';
+  END IF;
+
+  INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, new_data)
+  VALUES (
+    v_uid, 'manager', 'update_order_details', 'order', v_order.id::text,
+    jsonb_build_object('order_number', v_order.order_number, 'total_amount', v_order.total_amount)
+  );
+
+  RETURN v_order;
+END;
+$$;
+
+-- حذف طلب أو فاتورة بيع مباشر مع خيار إرجاع المخزون (للمدير العام فقط)
+CREATE OR REPLACE FUNCTION public.admin_delete_order(
+  p_order_id uuid,
+  p_restore_stock boolean DEFAULT false
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_order public.orders;
+  v_item record;
+BEGIN
+  IF NOT public.is_manager() OR v_uid IS NULL THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  SELECT * INTO v_order FROM public.orders WHERE id = p_order_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Order not found';
+  END IF;
+
+  IF v_order.status IN ('awaiting_transfer_proof', 'transfer_under_review', 'payment_rejected') THEN
+    FOR v_item IN SELECT variant_id, quantity FROM public.order_items WHERE order_id = v_order.id
+    LOOP
+      IF v_item.variant_id IS NOT NULL THEN
+        UPDATE public.product_variants
+        SET reserved_quantity = GREATEST(0, reserved_quantity - v_item.quantity)
+        WHERE id = v_item.variant_id;
+      END IF;
+    END LOOP;
+  ELSIF p_restore_stock AND v_order.status IN ('payment_confirmed', 'preparing', 'ready_for_pickup', 'completed') THEN
+    FOR v_item IN
+      SELECT variant_id, quantity, product_id, product_name_snapshot, color_name_snapshot, size_snapshot, unit_price_snapshot
+      FROM public.order_items
+      WHERE order_id = v_order.id
+    LOOP
+      IF v_item.variant_id IS NOT NULL THEN
+        UPDATE public.product_variants
+        SET stock_quantity = stock_quantity + v_item.quantity
+        WHERE id = v_item.variant_id;
+
+        INSERT INTO public.inventory_movements (
+          product_id, variant_id, actor_user_id, movement_type, quantity_delta,
+          unit_price_syp, product_name_snapshot, variant_label_snapshot, note
+        )
+        VALUES (
+          v_item.product_id, v_item.variant_id, v_uid, 'restock',
+          v_item.quantity, COALESCE(v_item.unit_price_snapshot, 0),
+          COALESCE(v_item.product_name_snapshot, ''),
+          trim(COALESCE(v_item.color_name_snapshot, '') || COALESCE(' · ' || v_item.size_snapshot, '')),
+          'إرجاع للمخزون بعد حذف الفاتورة/الطلب ' || v_order.order_number
+        );
+      END IF;
+    END LOOP;
+  END IF;
+
+  DELETE FROM public.orders WHERE id = p_order_id;
+
+  INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, old_data)
+  VALUES (
+    v_uid, 'manager', 'delete_order', 'order', p_order_id::text,
+    jsonb_build_object('order_number', v_order.order_number, 'total_amount', v_order.total_amount, 'restore_stock', p_restore_stock)
+  );
+END;
+$$;
+
+-- تعديل بيانات إثبات تحويل شام كاش (للمدير العام فقط)
+CREATE OR REPLACE FUNCTION public.admin_update_transfer_proof(
+  p_proof_id uuid,
+  p_amount_syp bigint,
+  p_sender_name text DEFAULT NULL,
+  p_sender_phone text DEFAULT NULL,
+  p_transaction_ref text DEFAULT NULL,
+  p_rejection_reason text DEFAULT NULL
+)
+RETURNS public.transfer_proofs
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_proof public.transfer_proofs;
+BEGIN
+  IF NOT public.is_manager() OR v_uid IS NULL THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  IF p_amount_syp IS NULL OR p_amount_syp <= 0 THEN
+    RAISE EXCEPTION 'Valid transfer amount is required';
+  END IF;
+
+  SELECT * INTO v_proof FROM public.transfer_proofs WHERE id = p_proof_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Transfer proof not found';
+  END IF;
+
+  UPDATE public.transfer_proofs
+  SET
+    amount_syp = p_amount_syp,
+    sender_name = CASE
+      WHEN NULLIF(trim(COALESCE(receipt_storage_path, '')), '') IS NULL THEN COALESCE(NULLIF(trim(COALESCE(p_sender_name, '')), ''), sender_name)
+      ELSE NULLIF(trim(COALESCE(p_sender_name, '')), '')
+    END,
+    sender_phone = CASE
+      WHEN NULLIF(trim(COALESCE(receipt_storage_path, '')), '') IS NULL THEN COALESCE(NULLIF(trim(COALESCE(p_sender_phone, '')), ''), sender_phone)
+      ELSE NULLIF(trim(COALESCE(p_sender_phone, '')), '')
+    END,
+    transaction_ref = NULLIF(trim(COALESCE(p_transaction_ref, '')), ''),
+    rejection_reason = NULLIF(trim(COALESCE(p_rejection_reason, '')), '')
+  WHERE id = p_proof_id
+  RETURNING * INTO v_proof;
+
+  INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, new_data)
+  VALUES (
+    v_uid, 'manager', 'update_transfer_proof', 'transfer_proof', v_proof.id::text,
+    jsonb_build_object('amount_syp', v_proof.amount_syp, 'transaction_ref', v_proof.transaction_ref)
+  );
+
+  RETURN v_proof;
+END;
+$$;
+
+-- حذف إثبات تحويل شام كاش (للمدير العام فقط)
+CREATE OR REPLACE FUNCTION public.admin_delete_transfer_proof(p_proof_id uuid)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_proof public.transfer_proofs;
+BEGIN
+  IF NOT public.is_manager() OR v_uid IS NULL THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  DELETE FROM public.transfer_proofs WHERE id = p_proof_id RETURNING * INTO v_proof;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+
+  INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, old_data)
+  VALUES (
+    v_uid, 'manager', 'delete_transfer_proof', 'transfer_proof', p_proof_id::text,
+    jsonb_build_object('order_id', v_proof.order_id, 'amount_syp', v_proof.amount_syp)
+  );
+END;
+$$;
+
+-- تعديل بيانات حجز (للمدير العام فقط)
+CREATE OR REPLACE FUNCTION public.admin_update_reservation_details(
+  p_reservation_id uuid,
+  p_customer_name text,
+  p_customer_phone text,
+  p_pickup_address text
+)
+RETURNS public.reservations
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_res public.reservations;
+BEGIN
+  IF NOT public.is_manager() OR v_uid IS NULL THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  UPDATE public.reservations
+  SET
+    customer_name = COALESCE(NULLIF(trim(p_customer_name), ''), customer_name),
+    customer_phone = COALESCE(NULLIF(trim(p_customer_phone), ''), customer_phone),
+    pickup_address = COALESCE(NULLIF(trim(p_pickup_address), ''), pickup_address)
+  WHERE id = p_reservation_id
+  RETURNING * INTO v_res;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Reservation not found';
+  END IF;
+
+  INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, new_data)
+  VALUES (
+    v_uid, 'manager', 'update_reservation_details', 'reservation', v_res.id::text,
+    jsonb_build_object('customer_name', v_res.customer_name, 'customer_phone', v_res.customer_phone)
+  );
+
+  RETURN v_res;
+END;
+$$;
+
+-- حذف حجز نهائياً مع تحرير الكمية المحجوزة إن وجدت (للمدير العام فقط)
+CREATE OR REPLACE FUNCTION public.admin_delete_reservation(p_reservation_id uuid)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_res public.reservations;
+BEGIN
+  IF NOT public.is_manager() OR v_uid IS NULL THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  SELECT * INTO v_res FROM public.reservations WHERE id = p_reservation_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+
+  IF v_res.status IN ('active', 'ready_for_pickup') AND v_res.variant_id IS NOT NULL THEN
+    UPDATE public.product_variants
+    SET reserved_quantity = GREATEST(0, reserved_quantity - v_res.quantity)
+    WHERE id = v_res.variant_id;
+  END IF;
+
+  DELETE FROM public.reservations WHERE id = p_reservation_id;
+
+  INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, old_data)
+  VALUES (
+    v_uid, 'manager', 'delete_reservation', 'reservation', p_reservation_id::text,
+    jsonb_build_object('reservation_number', v_res.reservation_number, 'status', v_res.status)
+  );
+END;
+$$;
+
+-- تعديل لون منتج (للمدير العام فقط)
+CREATE OR REPLACE FUNCTION public.admin_update_product_color(
+  p_color_id uuid,
+  p_name text,
+  p_hex text
+)
+RETURNS public.product_colors
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_color public.product_colors;
+BEGIN
+  IF NOT public.is_manager() OR v_uid IS NULL THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  UPDATE public.product_colors
+  SET
+    name = COALESCE(NULLIF(trim(p_name), ''), name),
+    hex = COALESCE(NULLIF(upper(trim(p_hex)), ''), hex)
+  WHERE id = p_color_id
+  RETURNING * INTO v_color;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Color not found';
+  END IF;
+
+  INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, new_data)
+  VALUES (v_uid, 'manager', 'update_product_color', 'product', v_color.product_id::text, jsonb_build_object('color', v_color.name, 'hex', v_color.hex));
+
+  RETURN v_color;
+END;
+$$;
+
+-- حذف لون منتج مع متغيراته (للمدير العام فقط)
+CREATE OR REPLACE FUNCTION public.admin_delete_product_color(p_color_id uuid)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_color public.product_colors;
+  v_count integer;
+BEGIN
+  IF NOT public.is_manager() OR v_uid IS NULL THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  SELECT * INTO v_color FROM public.product_colors WHERE id = p_color_id;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+
+  SELECT count(*) INTO v_count FROM public.product_colors WHERE product_id = v_color.product_id;
+  IF v_count <= 1 THEN
+    RAISE EXCEPTION 'Product must keep at least one color';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM public.product_variants WHERE color_id = p_color_id AND reserved_quantity > 0
+  ) THEN
+    RAISE EXCEPTION 'Cannot delete color with active reservations';
+  END IF;
+
+  DELETE FROM public.product_colors WHERE id = p_color_id;
+
+  INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, old_data)
+  VALUES (v_uid, 'manager', 'delete_product_color', 'product', v_color.product_id::text, jsonb_build_object('color', v_color.name));
+END;
+$$;
+
+-- حذف متغير (لون + مقاس) من المخزون (للمدير العام فقط)
+CREATE OR REPLACE FUNCTION public.admin_delete_product_variant(p_variant_id uuid)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_variant public.product_variants;
+BEGIN
+  IF NOT public.is_manager() OR v_uid IS NULL THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  SELECT * INTO v_variant FROM public.product_variants WHERE id = p_variant_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+
+  IF v_variant.reserved_quantity > 0 THEN
+    RAISE EXCEPTION 'Cannot delete variant with active reservations';
+  END IF;
+
+  DELETE FROM public.product_variants WHERE id = p_variant_id;
+
+  INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, old_data)
+  VALUES (v_uid, 'manager', 'delete_product_variant', 'product_variant', p_variant_id::text, jsonb_build_object('product_id', v_variant.product_id));
+END;
+$$;
+
+-- تعديل سجل حركة مخزون (للمدير العام فقط)
+CREATE OR REPLACE FUNCTION public.admin_update_inventory_movement(
+  p_movement_id uuid,
+  p_movement_type text,
+  p_quantity_delta integer,
+  p_unit_price_syp bigint,
+  p_note text
+)
+RETURNS public.inventory_movements
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_mov public.inventory_movements;
+BEGIN
+  IF NOT public.is_manager() OR v_uid IS NULL THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  UPDATE public.inventory_movements
+  SET
+    movement_type = COALESCE(NULLIF(trim(p_movement_type), ''), movement_type),
+    quantity_delta = COALESCE(p_quantity_delta, quantity_delta),
+    unit_price_syp = GREATEST(0, COALESCE(p_unit_price_syp, unit_price_syp)),
+    note = COALESCE(trim(p_note), '')
+  WHERE id = p_movement_id
+  RETURNING * INTO v_mov;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Inventory movement not found';
+  END IF;
+
+  INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, new_data)
+  VALUES (v_uid, 'manager', 'update_inventory_movement', 'product', COALESCE(v_mov.product_id::text, v_mov.id::text), jsonb_build_object('quantity_delta', v_mov.quantity_delta, 'unit_price_syp', v_mov.unit_price_syp));
+
+  RETURN v_mov;
+END;
+$$;
+
+-- حذف سجل من دفتر حركات المخزون (للمدير العام فقط)
+CREATE OR REPLACE FUNCTION public.admin_delete_inventory_movement(p_movement_id uuid)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_mov public.inventory_movements;
+BEGIN
+  IF NOT public.is_manager() OR v_uid IS NULL THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  DELETE FROM public.inventory_movements WHERE id = p_movement_id RETURNING * INTO v_mov;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+
+  INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, old_data)
+  VALUES (v_uid, 'manager', 'delete_inventory_movement', 'product', COALESCE(v_mov.product_id::text, p_movement_id::text), jsonb_build_object('note', v_mov.note));
+END;
+$$;
+
+-- تعديل ملف عميلة من لوحة الإدارة (للمدير العام فقط)
+CREATE OR REPLACE FUNCTION public.admin_update_customer_profile(
+  p_user_id uuid,
+  p_full_name text,
+  p_phone text,
+  p_city text,
+  p_address text DEFAULT '',
+  p_preferred_size text DEFAULT ''
+)
+RETURNS public.profiles
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_prof public.profiles;
+BEGIN
+  IF NOT public.is_manager() OR v_uid IS NULL THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  UPDATE public.profiles
+  SET
+    full_name = COALESCE(NULLIF(trim(p_full_name), ''), full_name),
+    phone = COALESCE(trim(p_phone), ''),
+    city = COALESCE(NULLIF(trim(p_city), ''), city),
+    address = COALESCE(trim(p_address), ''),
+    preferred_size = COALESCE(trim(p_preferred_size), '')
+  WHERE id = p_user_id
+  RETURNING * INTO v_prof;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Customer profile not found';
+  END IF;
+
+  INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, new_data)
+  VALUES (v_uid, 'manager', 'update_customer_profile', 'customer', p_user_id::text, jsonb_build_object('full_name', v_prof.full_name, 'city', v_prof.city));
+
+  RETURN v_prof;
+END;
+$$;
+
+-- حذف ملف عميلة من لوحة الإدارة (للمدير العام فقط)
+CREATE OR REPLACE FUNCTION public.admin_delete_customer_profile(p_user_id uuid)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_prof public.profiles;
+BEGIN
+  IF NOT public.is_manager() OR v_uid IS NULL THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  IF p_user_id = v_uid THEN
+    RAISE EXCEPTION 'Cannot delete your own active profile';
+  END IF;
+
+  DELETE FROM public.profiles WHERE id = p_user_id RETURNING * INTO v_prof;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+
+  INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, old_data)
+  VALUES (v_uid, 'manager', 'delete_customer_profile', 'customer', p_user_id::text, jsonb_build_object('full_name', v_prof.full_name, 'email', v_prof.email));
+END;
+$$;
+
+-- تعديل بيانات عضو طاقم إداري (للمدير العام فقط)
+CREATE OR REPLACE FUNCTION public.admin_update_staff_member(
+  p_staff_id uuid,
+  p_full_name text,
+  p_phone text,
+  p_role public.admin_role_enum,
+  p_is_active boolean
+)
+RETURNS public.staff_members
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_staff public.staff_members;
+BEGIN
+  IF NOT public.is_manager() OR v_uid IS NULL THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  SELECT * INTO v_staff FROM public.staff_members WHERE id = p_staff_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Staff member not found';
+  END IF;
+
+  IF v_staff.user_id = v_uid AND (p_is_active = false OR p_role <> 'manager') THEN
+    RAISE EXCEPTION 'Cannot demote or disable your own active manager account';
+  END IF;
+
+  UPDATE public.staff_members
+  SET
+    full_name = COALESCE(NULLIF(trim(p_full_name), ''), full_name),
+    phone = COALESCE(trim(p_phone), ''),
+    role = COALESCE(p_role, role),
+    is_active = COALESCE(p_is_active, is_active)
+  WHERE id = p_staff_id
+  RETURNING * INTO v_staff;
+
+  INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, new_data)
+  VALUES (v_uid, 'manager', 'update_staff_member', 'staff', v_staff.id::text, jsonb_build_object('full_name', v_staff.full_name, 'role', v_staff.role, 'is_active', v_staff.is_active));
+
+  RETURN v_staff;
+END;
+$$;
+
+-- حذف عضو طاقم إداري (للمدير العام فقط)
+CREATE OR REPLACE FUNCTION public.admin_delete_staff_member(p_staff_id uuid)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_staff public.staff_members;
+BEGIN
+  IF NOT public.is_manager() OR v_uid IS NULL THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  SELECT * INTO v_staff FROM public.staff_members WHERE id = p_staff_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+
+  IF v_staff.user_id = v_uid THEN
+    RAISE EXCEPTION 'Cannot delete your own active manager record';
+  END IF;
+
+  DELETE FROM public.staff_members WHERE id = p_staff_id;
+
+  INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, old_data)
+  VALUES (v_uid, 'manager', 'delete_staff_member', 'staff', p_staff_id::text, jsonb_build_object('email', v_staff.email, 'role', v_staff.role));
+END;
+$$;
+
+-- حذف جميع إشعارات الإدارة (للمدير العام فقط)
+CREATE OR REPLACE FUNCTION public.admin_clear_all_staff_notifications()
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF NOT public.is_manager() THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  DELETE FROM public.notifications WHERE target_staff_role IS NOT NULL;
+END;
+$$;
+
+-- حذف سجل رقابة أو مسح السجل (للمدير العام فقط)
+CREATE OR REPLACE FUNCTION public.admin_delete_audit_log(p_log_id uuid)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF NOT public.is_manager() THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  DELETE FROM public.admin_audit_logs WHERE id = p_log_id;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.admin_clear_audit_logs()
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+BEGIN
+  IF NOT public.is_manager() OR v_uid IS NULL THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  DELETE FROM public.admin_audit_logs;
+
+  INSERT INTO public.admin_audit_logs (actor_user_id, actor_role, action, entity_type, entity_id, new_data)
+  VALUES (v_uid, 'manager', 'clear_audit_logs', 'staff', v_uid::text, jsonb_build_object('cleared_at', now()));
+END;
+$$;
+
+-- تعديل وحذف طلبات التنبيه عند التوفر (للمدير العام فقط)
+CREATE OR REPLACE FUNCTION public.admin_update_stock_alert(
+  p_alert_id uuid,
+  p_contact_phone text,
+  p_size_label text,
+  p_status text
+)
+RETURNS public.stock_alerts
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_alert public.stock_alerts;
+BEGIN
+  IF NOT public.is_manager() THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  IF p_status NOT IN ('waiting', 'notified', 'cancelled') THEN
+    RAISE EXCEPTION 'Invalid status';
+  END IF;
+
+  UPDATE public.stock_alerts
+  SET
+    contact_phone = COALESCE(NULLIF(trim(p_contact_phone), ''), contact_phone),
+    size_label = COALESCE(trim(p_size_label), ''),
+    status = p_status
+  WHERE id = p_alert_id
+  RETURNING * INTO v_alert;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Stock alert not found';
+  END IF;
+
+  RETURN v_alert;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.admin_delete_stock_alert(p_alert_id uuid)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF NOT public.is_manager() THEN
+    RAISE EXCEPTION 'Manager permission required';
+  END IF;
+
+  DELETE FROM public.stock_alerts WHERE id = p_alert_id;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.admin_update_order_details(uuid, text, text, text, text, text, bigint) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_delete_order(uuid, boolean) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_update_transfer_proof(uuid, bigint, text, text, text, text) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_delete_transfer_proof(uuid) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_update_reservation_details(uuid, text, text, text) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_delete_reservation(uuid) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_update_product_color(uuid, text, text) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_delete_product_color(uuid) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_delete_product_variant(uuid) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_update_inventory_movement(uuid, text, integer, bigint, text) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_delete_inventory_movement(uuid) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_update_customer_profile(uuid, text, text, text, text, text) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_delete_customer_profile(uuid) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_update_staff_member(uuid, text, text, public.admin_role_enum, boolean) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_delete_staff_member(uuid) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_clear_all_staff_notifications() TO authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_delete_audit_log(uuid) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_clear_audit_logs() TO authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_update_stock_alert(uuid, text, text, text) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_delete_stock_alert(uuid) TO authenticated;
 
 -- ---------------------------------------------------------------------
 -- 7. ROW LEVEL SECURITY (RLS) POLICIES

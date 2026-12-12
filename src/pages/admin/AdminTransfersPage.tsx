@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useOutletContext } from 'react-router-dom';
 import {
   CheckCircle2,
   XCircle,
@@ -9,10 +10,14 @@ import {
   MessageCircle,
   Copy,
   Check,
+  Pencil,
+  Trash2,
+  Save,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { formatSYP } from '../../utils/currency';
-import { Order, TransferProof, TransferProofStatus } from '../../types';
+import { AdminRole, Order, TransferProof, TransferProofStatus } from '../../types';
+import { ConfirmDeleteModal } from '../../components/common/ConfirmDeleteModal';
 import {
   buildWhatsAppPaymentConfirmationUrl,
   formatWhatsAppPaymentConfirmationText,
@@ -28,12 +33,17 @@ const PROOF_STATUS_META: Record<
 };
 
 export const AdminTransfersPage: React.FC = () => {
+  const { role } = useOutletContext<{ role: AdminRole }>();
+  const isManager = role === 'manager';
+
   const {
     transferProofs,
     orders,
     storeSettings,
     approveTransferProof,
     rejectTransferProof,
+    updateTransferProofDetails,
+    deleteTransferProof,
     showToast,
   } = useStore();
 
@@ -43,6 +53,18 @@ export const AdminTransfersPage: React.FC = () => {
   const [rejectReason, setRejectReason] = useState('');
   const [whatsAppOrder, setWhatsAppOrder] = useState<Order | null>(null);
   const [copiedWa, setCopiedWa] = useState(false);
+
+  // Manager-only Edit / Delete states
+  const [editingProof, setEditingProof] = useState<TransferProof | null>(null);
+  const [editAmountSyp, setEditAmountSyp] = useState('');
+  const [editSenderName, setEditSenderName] = useState('');
+  const [editSenderPhone, setEditSenderPhone] = useState('');
+  const [editTransactionRef, setEditTransactionRef] = useState('');
+  const [editRejectionReason, setEditRejectionReason] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const [deletingProof, setDeletingProof] = useState<TransferProof | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
 
   const filtered =
     filter === 'all'
@@ -62,6 +84,51 @@ export const AdminTransfersPage: React.FC = () => {
     rejectTransferProof(proofId, rejectReason);
     setRejectingId(null);
     setRejectReason('');
+  };
+
+  const openEditModal = (proof: TransferProof) => {
+    if (!isManager) return;
+    setEditingProof(proof);
+    setEditAmountSyp(String(proof.amountSyp));
+    setEditSenderName(proof.senderName || '');
+    setEditSenderPhone(proof.senderPhone || '');
+    setEditTransactionRef(proof.transactionRef || '');
+    setEditRejectionReason(proof.rejectionReason || '');
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingProof || !isManager) return;
+    const amt = Math.round(Number(editAmountSyp));
+    if (!Number.isFinite(amt) || amt <= 0) {
+      showToast('يرجى إدخال مبلغ حوالة صحيح أكبر من صفر', 'error');
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      const ok = await updateTransferProofDetails({
+        proofId: editingProof.id,
+        amountSyp: amt,
+        senderName: editSenderName.trim(),
+        senderPhone: editSenderPhone.trim(),
+        transactionRef: editTransactionRef.trim(),
+        rejectionReason: editRejectionReason.trim(),
+      });
+      if (ok) setEditingProof(null);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deletingProof || !isManager) return;
+    setDeletingBusy(true);
+    try {
+      await deleteTransferProof(deletingProof.id);
+      setDeletingProof(null);
+    } finally {
+      setDeletingBusy(false);
+    }
   };
 
   const handleCopyWhatsApp = async (order: Order) => {
@@ -163,9 +230,34 @@ export const AdminTransfersPage: React.FC = () => {
                     </span>
                   </div>
 
-                  <div className={`inline-flex items-center gap-1.5 text-xs font-semibold ${meta.colorClass}`}>
-                    <StatusIcon className="w-4 h-4" />
-                    <span>{meta.label}</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className={`inline-flex items-center gap-1.5 text-xs font-semibold ${meta.colorClass}`}>
+                      <StatusIcon className="w-4 h-4" />
+                      <span>{meta.label}</span>
+                    </div>
+
+                    {isManager && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(proof)}
+                          aria-label={`تعديل إثبات ${proof.orderNumber}`}
+                          className="min-h-[32px] px-2.5 rounded-lg bg-[#19191F] border border-white/10 text-[11px] font-semibold text-[#D4AF37] inline-flex items-center gap-1 hover:border-[#D4AF37]"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>تعديل</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeletingProof(proof)}
+                          aria-label={`حذف إثبات ${proof.orderNumber}`}
+                          className="min-h-[32px] px-2.5 rounded-lg bg-[#19191F] border border-red-500/25 text-[11px] font-semibold text-red-400 inline-flex items-center gap-1 hover:bg-red-500/10"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>حذف</span>
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -321,6 +413,115 @@ export const AdminTransfersPage: React.FC = () => {
           })}
         </div>
       )}
+
+      {/* Manager-Only Edit Transfer Modal */}
+      {isManager && editingProof && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`تعديل إثبات التحويل ${editingProof.orderNumber}`}
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <form
+            onSubmit={handleSaveEdit}
+            className="max-w-md w-full rounded-2xl bg-[#121216] border border-[#D4AF37]/35 p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-[#FAF8F5]">
+                تعديل بيانات التحويل — <span dir="ltr">{editingProof.orderNumber}</span>
+              </h2>
+              <button
+                type="button"
+                onClick={() => setEditingProof(null)}
+                aria-label="إغلاق نافذة التعديل"
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#B5B0A6] hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block text-[#B5B0A6] mb-1">مبلغ الحوالة (ل.س) *</label>
+                <input
+                  type="number"
+                  min={1}
+                  required
+                  value={editAmountSyp}
+                  onChange={(e) => setEditAmountSyp(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-[#D4AF37] font-bold tabular-nums focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+              <div>
+                <label className="block text-[#B5B0A6] mb-1">اسم صاحب الحوالة</label>
+                <input
+                  type="text"
+                  value={editSenderName}
+                  onChange={(e) => setEditSenderName(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+              <div>
+                <label className="block text-[#B5B0A6] mb-1">رقم هاتف المحوّل</label>
+                <input
+                  type="tel"
+                  dir="ltr"
+                  value={editSenderPhone}
+                  onChange={(e) => setEditSenderPhone(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-[#FAF8F5] text-right focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+              <div>
+                <label className="block text-[#B5B0A6] mb-1">رقم العملية المرجعي</label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={editTransactionRef}
+                  onChange={(e) => setEditTransactionRef(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-[#FAF8F5] text-right focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+              <div>
+                <label className="block text-[#B5B0A6] mb-1">ملاحظة / سبب الرفض</label>
+                <input
+                  type="text"
+                  value={editRejectionReason}
+                  onChange={(e) => setEditRejectionReason(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingProof(null)}
+                className="min-h-[40px] px-4 rounded-xl bg-[#19191F] border border-white/10 text-xs text-[#B5B0A6]"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={savingEdit}
+                className="min-h-[40px] px-5 rounded-xl bg-[#D4AF37] text-[#0A0A0C] text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#E5C76B] disabled:opacity-60"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{savingEdit ? 'جاري الحفظ...' : 'حفظ التعديلات'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Manager-Only Delete Transfer Proof Confirmation */}
+      <ConfirmDeleteModal
+        open={Boolean(isManager && deletingProof)}
+        title={`حذف إثبات التحويل (${deletingProof?.orderNumber || ''})`}
+        description="هل أنت متأكد من حذف إثبات التحويل هذا نهائياً من السجل؟"
+        loading={deletingBusy}
+        onCancel={() => setDeletingProof(null)}
+        onConfirm={handleConfirmDelete}
+      />
 
       {/* Receipt Lightbox Modal */}
       {lightboxSrc && (

@@ -1,23 +1,61 @@
 import React, { useMemo, useState } from 'react';
-import { Search, Store, CheckCircle2, Printer, Plus, Minus } from 'lucide-react';
+import { useOutletContext } from 'react-router-dom';
+import {
+  Search,
+  Store,
+  CheckCircle2,
+  Printer,
+  Plus,
+  Minus,
+  RotateCcw,
+  Tag,
+  Pencil,
+  Trash2,
+  X,
+  Save,
+} from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
-import { Order, Product } from '../../types';
+import { AdminRole, Order, Product } from '../../types';
 import { formatSYP } from '../../utils/currency';
 import { SafeImage } from '../../components/common/SafeImage';
 import { OrderReceiptModal } from '../../components/common/OrderReceiptModal';
+import { ConfirmDeleteModal } from '../../components/common/ConfirmDeleteModal';
 
 export const AdminPosPage: React.FC = () => {
-  const { products, orders, storeSettings, recordInStoreSale, showToast } = useStore();
+  const { role } = useOutletContext<{ role: AdminRole }>();
+  const isManager = role === 'manager';
+
+  const {
+    products,
+    orders,
+    storeSettings,
+    recordInStoreSale,
+    updateOrderDetails,
+    deleteOrder,
+    showToast,
+  } = useStore();
 
   const [query, setQuery] = useState('');
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [selectedVariantId, setSelectedVariantId] = useState<string>('');
   const [quantity, setQuantity] = useState(1);
+  const [unitPriceDraft, setUnitPriceDraft] = useState<string>('');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
+
+  // Manager-only Edit / Delete states for recent in-store orders
+  const [editingOrder, setEditingOrder] = useState<Order | null>(null);
+  const [editCustomerName, setEditCustomerName] = useState('');
+  const [editCustomerPhone, setEditCustomerPhone] = useState('');
+  const [editNotes, setEditNotes] = useState('');
+  const [editTotalAmount, setEditTotalAmount] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const [deletingOrder, setDeletingOrder] = useState<Order | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
 
   const filteredProducts = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -44,11 +82,20 @@ export const AdminPosPage: React.FC = () => {
   const variants = activeProduct?.variants || [];
   const chosenVariant = variants.find((v) => v.id === selectedVariantId) || null;
 
+  const parsedCustomUnitPrice = Number(unitPriceDraft);
+  const effectiveUnitPrice =
+    activeProduct && unitPriceDraft.trim() !== '' && Number.isFinite(parsedCustomUnitPrice) && parsedCustomUnitPrice > 0
+      ? Math.round(parsedCustomUnitPrice)
+      : activeProduct?.price || 0;
+
+  const priceDifference = activeProduct ? activeProduct.price - effectiveUnitPrice : 0;
+
   const handleSelectProduct = (prod: Product) => {
     setSelectedProduct(prod);
     const firstAvailable = prod.variants?.find((v) => v.availableQuantity > 0);
     setSelectedVariantId(firstAvailable?.id || prod.variants?.[0]?.id || '');
     setQuantity(1);
+    setUnitPriceDraft(String(prod.price));
   };
 
   const handleSubmitSale = async (e: React.FormEvent) => {
@@ -61,11 +108,16 @@ export const AdminPosPage: React.FC = () => {
       showToast('الكمية المطلوبة غير متوفرة حالياً في المخزون', 'error');
       return;
     }
+    if (!effectiveUnitPrice || effectiveUnitPrice <= 0) {
+      showToast('يرجى إدخال سعر بيع صحيح أكبر من صفر', 'error');
+      return;
+    }
     setSubmitting(true);
     try {
       const created = await recordInStoreSale({
         variantId: chosenVariant.id,
         quantity,
+        unitPrice: effectiveUnitPrice,
         customerName: customerName.trim() || undefined,
         customerPhone: customerPhone.trim() || undefined,
         notes: notes.trim() || undefined,
@@ -73,12 +125,60 @@ export const AdminPosPage: React.FC = () => {
       if (created) {
         setReceiptOrder(created);
         setQuantity(1);
+        setUnitPriceDraft(String(activeProduct.price));
         setCustomerName('');
         setCustomerPhone('');
         setNotes('');
       }
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const openEditModal = (ord: Order) => {
+    if (!isManager) return;
+    setEditingOrder(ord);
+    setEditCustomerName(ord.customerName);
+    setEditCustomerPhone(ord.customerPhone);
+    setEditNotes(ord.notes || '');
+    setEditTotalAmount(String(ord.totalAmount));
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingOrder || !isManager) return;
+    const total = Math.round(Number(editTotalAmount));
+    if (!Number.isFinite(total) || total <= 0) {
+      showToast('يرجى إدخال مبلغ صحيح أكبر من صفر', 'error');
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      const ok = await updateOrderDetails({
+        orderId: editingOrder.id,
+        customerName: editCustomerName.trim() || editingOrder.customerName,
+        customerPhone: editCustomerPhone.trim() || '—',
+        city: editingOrder.city,
+        address: editingOrder.address,
+        notes: editNotes.trim(),
+        totalAmount: total,
+      });
+      if (ok) {
+        setEditingOrder(null);
+      }
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleConfirmDelete = async (restoreStock: boolean) => {
+    if (!deletingOrder || !isManager) return;
+    setDeletingBusy(true);
+    try {
+      await deleteOrder(deletingOrder.id, restoreStock);
+      setDeletingOrder(null);
+    } finally {
+      setDeletingBusy(false);
     }
   };
 
@@ -91,7 +191,7 @@ export const AdminPosPage: React.FC = () => {
             <span>البيع السريع بالمحل (POS)</span>
           </h1>
           <p className="text-xs sm:text-sm text-[#B5B0A6] mt-1">
-            تسجيل المبيعات المباشرة في فرع ({storeSettings.officialPickupAddress}) مع خصم تلقائي فوري من المخزون.
+            تسجيل المبيعات المباشرة في فرع ({storeSettings.officialPickupAddress}) مع إمكانية تعديل سعر البيع عند الخصم وخصم المخزون تلقائياً.
           </p>
         </div>
       </div>
@@ -170,8 +270,8 @@ export const AdminPosPage: React.FC = () => {
               <div className="flex items-center justify-between gap-3 bg-[#19191F] rounded-xl p-3">
                 <div className="min-w-0">
                   <p className="text-sm font-bold text-[#FAF8F5] truncate">{activeProduct.name}</p>
-                  <p className="text-xs text-[#D4AF37] font-bold tabular-nums mt-0.5">
-                    {formatSYP(activeProduct.price)}
+                  <p className="text-xs text-[#B5B0A6] tabular-nums mt-0.5">
+                    السعر الأصلي: <span className="text-[#D4AF37] font-bold">{formatSYP(activeProduct.price)}</span>
                   </p>
                 </div>
                 <span className="text-[11px] text-[#7C776E] tabular-nums shrink-0" dir="ltr">
@@ -233,6 +333,54 @@ export const AdminPosPage: React.FC = () => {
                 )}
               </div>
 
+              {/* Editable Unit Sale Price for In-Store Discounts */}
+              <div className="p-3.5 rounded-xl bg-[#19191F] border border-[#D4AF37]/25 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="pos-unit-price"
+                    className="text-xs font-semibold text-[#FAF8F5] inline-flex items-center gap-1.5"
+                  >
+                    <Tag className="w-3.5 h-3.5 text-[#D4AF37]" />
+                    <span>سعر بيع القطعة الفعلي (ل.س)</span>
+                  </label>
+                  {effectiveUnitPrice !== activeProduct.price && (
+                    <button
+                      type="button"
+                      onClick={() => setUnitPriceDraft(String(activeProduct.price))}
+                      className="text-[11px] text-[#D4AF37] hover:underline inline-flex items-center gap-1"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>استعادة السعر الأصلي</span>
+                    </button>
+                  )}
+                </div>
+
+                <input
+                  id="pos-unit-price"
+                  type="number"
+                  min={1}
+                  step={1000}
+                  value={unitPriceDraft}
+                  onChange={(e) => setUnitPriceDraft(e.target.value)}
+                  placeholder={String(activeProduct.price)}
+                  className="w-full h-10 px-3 rounded-lg bg-[#121216] border border-white/15 text-sm font-bold text-[#D4AF37] tabular-nums focus:outline-none focus:border-[#D4AF37]"
+                />
+
+                {priceDifference > 0 ? (
+                  <p className="text-[11px] text-emerald-400 tabular-nums">
+                    خصم مباشر على القطعة: {formatSYP(priceDifference)} (لا يغيّر سعر الكتالوج العام)
+                  </p>
+                ) : priceDifference < 0 ? (
+                  <p className="text-[11px] text-amber-300 tabular-nums">
+                    سعر مخصص (+{formatSYP(Math.abs(priceDifference))} عن السعر الافتراضي)
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-[#7C776E]">
+                    يمكنكِ تعديل السعر هنا عند منح خصم للزبونة داخل المحل.
+                  </p>
+                )}
+              </div>
+
               {/* Quantity */}
               <div className="flex items-center justify-between gap-3">
                 <span className="text-xs font-medium text-[#B5B0A6]">الكمية المباعة</span>
@@ -291,14 +439,26 @@ export const AdminPosPage: React.FC = () => {
 
               <div className="pt-2 border-t border-white/[0.08] flex items-center justify-between">
                 <span className="text-xs text-[#B5B0A6]">الإجمالي المستحق</span>
-                <span className="text-lg font-bold text-[#D4AF37] tabular-nums">
-                  {formatSYP(activeProduct.price * quantity)}
-                </span>
+                <div className="text-left">
+                  {priceDifference > 0 && (
+                    <span className="block text-[11px] text-[#7C776E] line-through tabular-nums">
+                      {formatSYP(activeProduct.price * quantity)}
+                    </span>
+                  )}
+                  <span className="text-lg font-bold text-[#D4AF37] tabular-nums">
+                    {formatSYP(effectiveUnitPrice * quantity)}
+                  </span>
+                </div>
               </div>
 
               <button
                 type="submit"
-                disabled={submitting || !chosenVariant || chosenVariant.availableQuantity < quantity}
+                disabled={
+                  submitting ||
+                  !chosenVariant ||
+                  chosenVariant.availableQuantity < quantity ||
+                  effectiveUnitPrice <= 0
+                }
                 className="w-full min-h-[46px] rounded-xl bg-[#D4AF37] text-[#0A0A0C] text-sm font-bold inline-flex items-center justify-center gap-2 hover:bg-[#E5C76B] disabled:opacity-50 transition-colors"
               >
                 <CheckCircle2 className="w-4 h-4" />
@@ -330,7 +490,7 @@ export const AdminPosPage: React.FC = () => {
                   <th className="py-3 px-4 font-semibold">الزبونة</th>
                   <th className="py-3 px-4 font-semibold">التفاصيل</th>
                   <th className="py-3 px-4 font-semibold">المبلغ</th>
-                  <th className="py-3 px-4 font-semibold">الوصل</th>
+                  <th className="py-3 px-4 font-semibold">إجراءات</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.06]">
@@ -355,14 +515,39 @@ export const AdminPosPage: React.FC = () => {
                       {formatSYP(ord.totalAmount)}
                     </td>
                     <td className="py-3 px-4">
-                      <button
-                        type="button"
-                        onClick={() => setReceiptOrder(ord)}
-                        className="min-h-[34px] px-3 rounded-lg bg-[#19191F] border border-white/10 text-[#FAF8F5] inline-flex items-center gap-1.5 hover:border-[#D4AF37]"
-                      >
-                        <Printer className="w-3.5 h-3.5" />
-                        <span>طباعة</span>
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setReceiptOrder(ord)}
+                          className="min-h-[34px] px-3 rounded-lg bg-[#19191F] border border-white/10 text-[#FAF8F5] inline-flex items-center gap-1.5 hover:border-[#D4AF37]"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>طباعة</span>
+                        </button>
+
+                        {isManager && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(ord)}
+                              aria-label={`تعديل فاتورة ${ord.orderNumber}`}
+                              className="min-h-[34px] min-w-[34px] px-2.5 rounded-lg bg-[#19191F] border border-white/10 text-[#D4AF37] inline-flex items-center gap-1 hover:border-[#D4AF37]"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                              <span>تعديل</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeletingOrder(ord)}
+                              aria-label={`حذف فاتورة ${ord.orderNumber}`}
+                              className="min-h-[34px] min-w-[34px] px-2.5 rounded-lg bg-[#19191F] border border-red-500/25 text-red-400 inline-flex items-center gap-1 hover:bg-red-500/10"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>حذف</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -377,6 +562,108 @@ export const AdminPosPage: React.FC = () => {
         storeName={storeSettings.storeName}
         pickupAddress={storeSettings.officialPickupAddress}
         onClose={() => setReceiptOrder(null)}
+      />
+
+      {/* Manager-Only Edit POS Sale Modal */}
+      {isManager && editingOrder && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`تعديل فاتورة ${editingOrder.orderNumber}`}
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <form
+            onSubmit={handleSaveEdit}
+            className="max-w-md w-full rounded-2xl bg-[#121216] border border-[#D4AF37]/35 p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-[#FAF8F5]">
+                تعديل فاتورة البيع المباشر — <span dir="ltr">{editingOrder.orderNumber}</span>
+              </h2>
+              <button
+                type="button"
+                onClick={() => setEditingOrder(null)}
+                aria-label="إغلاق نافذة التعديل"
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#B5B0A6] hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block text-[#B5B0A6] mb-1">اسم الزبونة</label>
+                <input
+                  type="text"
+                  required
+                  value={editCustomerName}
+                  onChange={(e) => setEditCustomerName(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+              <div>
+                <label className="block text-[#B5B0A6] mb-1">رقم الهاتف</label>
+                <input
+                  type="tel"
+                  dir="ltr"
+                  value={editCustomerPhone}
+                  onChange={(e) => setEditCustomerPhone(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-[#FAF8F5] text-right focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+              <div>
+                <label className="block text-[#B5B0A6] mb-1">المبلغ الإجمالي النهائي (ل.س)</label>
+                <input
+                  type="number"
+                  min={1}
+                  required
+                  value={editTotalAmount}
+                  onChange={(e) => setEditTotalAmount(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-[#D4AF37] font-bold tabular-nums focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+              <div>
+                <label className="block text-[#B5B0A6] mb-1">ملاحظات الفاتورة</label>
+                <input
+                  type="text"
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[#19191F] border border-white/10 text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingOrder(null)}
+                className="min-h-[40px] px-4 rounded-xl bg-[#19191F] border border-white/10 text-xs text-[#B5B0A6]"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={savingEdit}
+                className="min-h-[40px] px-5 rounded-xl bg-[#D4AF37] text-[#0A0A0C] text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#E5C76B] disabled:opacity-60"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{savingEdit ? 'جاري الحفظ...' : 'حفظ التعديلات'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Manager-Only Delete Confirmation */}
+      <ConfirmDeleteModal
+        open={Boolean(isManager && deletingOrder)}
+        title={`حذف فاتورة ${deletingOrder?.orderNumber || ''}`}
+        description="هل أنت متأكد من حذف فاتورة البيع المباشر هذه نهائياً؟ لا يمكن التراجع عن الحذف بعد تنفيذه."
+        checkboxLabel="إرجاع الكمية المباعة إلى المخزون المتاح تلقائياً"
+        defaultCheckboxChecked
+        loading={deletingBusy}
+        onCancel={() => setDeletingOrder(null)}
+        onConfirm={handleConfirmDelete}
       />
     </div>
   );
