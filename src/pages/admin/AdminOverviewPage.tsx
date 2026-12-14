@@ -245,7 +245,10 @@ export const AdminOverviewPage: React.FC = () => {
           <p className="text-[11px] text-[#7C776E] mt-1">تشمل الطلبات المدفوعة والمؤكدة فقط</p>
         </div>
 
-        <div className="p-5 rounded-2xl bg-[#121216] border border-white/[0.08]">
+        <Link
+          to="/admin/pos-sales"
+          className="block p-5 rounded-2xl bg-[#121216] border border-white/[0.08] hover:border-emerald-400/50 transition-colors group"
+        >
           <div className="flex items-center justify-between text-xs text-[#B5B0A6] mb-2">
             <span>مبيعات المحل المباشرة (POS)</span>
             <Store className="w-4 h-4 text-emerald-400" />
@@ -253,10 +256,15 @@ export const AdminOverviewPage: React.FC = () => {
           <p className="text-xl font-bold text-emerald-300 tabular-nums">
             {formatSYP(inStoreRevenue)}
           </p>
-          <p className="text-[11px] text-[#7C776E] mt-1 tabular-nums">
-            {orders.filter((o) => o.channel === 'in_store').length} عملية بيع بالفرع
-          </p>
-        </div>
+          <div className="flex items-center justify-between gap-2 mt-1">
+            <p className="text-[11px] text-[#7C776E] tabular-nums">
+              {orders.filter((o) => o.channel === 'in_store').length} عملية بيع بالفرع
+            </p>
+            <span className="text-[11px] text-emerald-400/90 group-hover:text-emerald-300 font-medium">
+              عرض السجل والتفاصيل ←
+            </span>
+          </div>
+        </Link>
 
         <div className="p-5 rounded-2xl bg-[#121216] border border-white/[0.08] space-y-2.5">
           <div className="flex items-center justify-between text-xs text-[#B5B0A6]">

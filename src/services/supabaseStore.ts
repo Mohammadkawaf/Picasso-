@@ -713,6 +713,7 @@ export async function fetchOrdersFromDb(): Promise<Order[]> {
       totalAmount: Number(row.total_amount),
       status: DB_TO_UI_ORDER_STATUS[String(row.status)] || 'pending',
       createdAt: formatDbTimestamp(String(row.created_at)),
+      createdAtIso: row.created_at ? String(row.created_at) : undefined,
       items: items.map((it) => ({
         productId: String(it.product_id || ''),
         productName: String(it.product_name_snapshot),
@@ -771,6 +772,7 @@ export async function createOrderInDb(payload: {
     totalAmount: Number(data.total_amount),
     status: DB_TO_UI_ORDER_STATUS[data.status] || 'pending',
     createdAt: formatDbTimestamp(data.created_at),
+    createdAtIso: data.created_at ? String(data.created_at) : undefined,
     items: payload.items.map((i) => ({
       productId: i.product.id,
       productName: i.product.name,
@@ -1747,6 +1749,7 @@ export async function recordInStoreSaleInDb(payload: {
         totalAmount: Number(row.total_amount),
         status: 'delivered',
         createdAt: formatDbTimestamp(String(row.created_at)),
+        createdAtIso: row.created_at ? String(row.created_at) : undefined,
         items: [],
       };
     }
@@ -1767,6 +1770,7 @@ export async function recordInStoreSaleInDb(payload: {
     totalAmount: Number(data.total_amount),
     status: 'delivered',
     createdAt: formatDbTimestamp(String(data.created_at)),
+    createdAtIso: data.created_at ? String(data.created_at) : undefined,
     items: [],
   };
 }

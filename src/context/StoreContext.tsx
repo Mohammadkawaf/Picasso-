@@ -1460,6 +1460,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       totalAmount: effectiveUnitPrice * payload.quantity,
       status: 'delivered',
       createdAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+      createdAtIso: new Date().toISOString(),
     };
     setOrders((prev) => [saleOrder, ...prev]);
     setProducts((prev) =>

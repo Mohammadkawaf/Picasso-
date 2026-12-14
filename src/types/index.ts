@@ -142,6 +142,7 @@ export interface Order {
   totalAmount: number;
   status: OrderStatus;
   createdAt: string;
+  createdAtIso?: string;
 }
 
 export type ReservationStatus = 'active' | 'confirmed' | 'completed' | 'expired' | 'cancelled';
