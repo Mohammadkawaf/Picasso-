@@ -83,12 +83,24 @@ export const AdminPosPage: React.FC = () => {
   const chosenVariant = variants.find((v) => v.id === selectedVariantId) || null;
 
   const parsedCustomUnitPrice = Number(unitPriceDraft);
+  const hasExplicitDraft = unitPriceDraft.trim() !== '';
   const effectiveUnitPrice =
-    activeProduct && unitPriceDraft.trim() !== '' && Number.isFinite(parsedCustomUnitPrice) && parsedCustomUnitPrice > 0
+    activeProduct && hasExplicitDraft && Number.isFinite(parsedCustomUnitPrice) && parsedCustomUnitPrice > 0
       ? Math.round(parsedCustomUnitPrice)
-      : activeProduct?.price || 0;
+      : !hasExplicitDraft
+      ? activeProduct?.price || 0
+      : 0;
 
-  const priceDifference = activeProduct ? activeProduct.price - effectiveUnitPrice : 0;
+  const priceDifference =
+    activeProduct && effectiveUnitPrice > 0 ? activeProduct.price - effectiveUnitPrice : 0;
+
+  const handleUnitPriceChange = (raw: string) => {
+    const normalized = raw
+      .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+      .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+      .replace(/[^0-9]/g, '');
+    setUnitPriceDraft(normalized);
+  };
 
   const handleSelectProduct = (prod: Product) => {
     setSelectedProduct(prod);
@@ -357,13 +369,13 @@ export const AdminPosPage: React.FC = () => {
 
                 <input
                   id="pos-unit-price"
-                  type="number"
-                  min={1}
-                  step={1000}
+                  type="text"
+                  inputMode="numeric"
+                  dir="ltr"
                   value={unitPriceDraft}
-                  onChange={(e) => setUnitPriceDraft(e.target.value)}
+                  onChange={(e) => handleUnitPriceChange(e.target.value)}
                   placeholder={String(activeProduct.price)}
-                  className="w-full h-10 px-3 rounded-lg bg-[#121216] border border-white/15 text-sm font-bold text-[#D4AF37] tabular-nums focus:outline-none focus:border-[#D4AF37]"
+                  className="w-full h-10 px-3 rounded-lg bg-[#121216] border border-white/15 text-sm font-bold text-[#D4AF37] text-right tabular-nums focus:outline-none focus:border-[#D4AF37]"
                 />
 
                 {priceDifference > 0 ? (
