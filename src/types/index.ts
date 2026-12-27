@@ -51,6 +51,7 @@ export interface Product {
   categoryId: string;
   categorySlug: string;
   categoryName: string;
+  additionalCategoryIds?: string[];
   group: CategoryGroup;
   colors: ProductColor[];
   sizes?: string[]; // Numeric sizes e.g. ['36','37','38','39','40','41'] for shoes; omitted for bags unless explicitly needed
@@ -184,6 +185,7 @@ export interface InventoryMovement {
 export interface ProductMatrixInput {
   sku: string;
   categoryId: string;
+  additionalCategoryIds?: string[];
   name: string;
   description: string;
   price: number;

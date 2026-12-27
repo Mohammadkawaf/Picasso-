@@ -23,6 +23,7 @@ import {
   isProductVariantAvailable,
 } from '../../config/storeConfig';
 import { SHOE_SIZES } from '../../data/categories';
+import { getProductAdditionalCategories } from '../../utils/productCategories';
 
 const SHOE_SIZE_CHART = [
   { size: '36', cm: '23.0 سم' },
@@ -39,6 +40,7 @@ export const ProductDetailsPage: React.FC = () => {
   const navigate = useNavigate();
   const {
     products,
+    categories,
     user,
     isSupabaseEnabled,
     addToCart,
@@ -355,8 +357,26 @@ export const ProductDetailsPage: React.FC = () => {
         {/* Left Column (RTL): Purchase & Variant Module */}
         <div className="lg:col-span-5 bg-[#121216] border border-white/[0.08] rounded-2xl p-5 sm:p-7 space-y-6">
           {/* Category & SKU */}
-          <div className="flex items-center justify-between gap-2 text-xs text-[#B5B0A6]">
-            <span>{product.categoryName}</span>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#B5B0A6]">
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+              <Link
+                to={`/category/${product.categorySlug}`}
+                className="hover:text-[#D4AF37] transition-colors"
+              >
+                {product.categoryName}
+              </Link>
+              {getProductAdditionalCategories(product, categories).map((extraCat) => (
+                <React.Fragment key={extraCat.id}>
+                  <span aria-hidden="true">·</span>
+                  <Link
+                    to={`/category/${extraCat.slug}`}
+                    className="hover:text-[#D4AF37] transition-colors"
+                  >
+                    {extraCat.name}
+                  </Link>
+                </React.Fragment>
+              ))}
+            </div>
             <span className="tabular-nums text-[#7C776E]" dir="ltr">
               {product.sku}
             </span>

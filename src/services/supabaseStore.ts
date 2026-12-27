@@ -271,6 +271,7 @@ export async function fetchProductsFromDb(): Promise<Product[]> {
       is_new,
       is_best_seller,
       category_id,
+      metadata,
       categories ( id, slug, name, group_type ),
       product_images ( id, public_url, color_id, sort_order, is_primary ),
       product_colors ( id, name, hex, sort_order ),
@@ -360,6 +361,20 @@ export async function fetchProductsFromDb(): Promise<Product[]> {
 
     const totalStock = variants.reduce((sum, v) => sum + v.availableQuantity, 0);
 
+    const rawMeta = (row.metadata as Record<string, unknown> | null) || null;
+    const rawExtraCats = Array.isArray(rawMeta?.additional_category_ids)
+      ? (rawMeta.additional_category_ids as unknown[])
+      : [];
+    const primaryCatId = String(row.category_id);
+    const additionalCategoryIds = Array.from(
+      new Set(
+        rawExtraCats
+          .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+          .map((item) => item.trim())
+          .filter((id) => id !== primaryCatId)
+      )
+    );
+
     return {
       id: String(row.id),
       sku: String(row.sku),
@@ -369,9 +384,10 @@ export async function fetchProductsFromDb(): Promise<Product[]> {
       oldPrice: row.old_price ? Number(row.old_price) : undefined,
       images: sortedImages.length > 0 ? sortedImages : ['/src/assets/images/shoes_heels_gold_1795970662737.jpg'],
       imageRecords,
-      categoryId: String(row.category_id),
+      categoryId: primaryCatId,
       categorySlug: cat?.slug || '',
       categoryName: cat?.name || '',
+      additionalCategoryIds: additionalCategoryIds.length > 0 ? additionalCategoryIds : undefined,
       group: cat?.group_type || 'shoes',
       colors,
       sizes: sortedSizes.length > 0 ? sortedSizes.map((s) => s.size_label) : undefined,
@@ -1024,6 +1040,53 @@ export async function createProductInDb(product: Product): Promise<void> {
       }
     }
   }
+  if (productId && product.additionalCategoryIds && product.additionalCategoryIds.length > 0) {
+    await updateProductAdditionalCategoriesInDb(
+      productId,
+      product.categoryId,
+      product.additionalCategoryIds
+    );
+  }
+}
+
+export async function updateProductAdditionalCategoriesInDb(
+  productId: string,
+  primaryCategoryId: string,
+  additionalCategoryIds?: string[]
+): Promise<void> {
+  if (!supabase) return;
+  const cleaned = Array.from(
+    new Set(
+      (additionalCategoryIds || [])
+        .map((id) => (typeof id === 'string' ? id.trim() : ''))
+        .filter((id) => id.length > 0 && id !== primaryCategoryId)
+    )
+  );
+
+  const { data: existingRow } = await supabase
+    .from('products')
+    .select('metadata')
+    .eq('id', productId)
+    .maybeSingle();
+
+  const currentMeta =
+    existingRow && existingRow.metadata && typeof existingRow.metadata === 'object'
+      ? (existingRow.metadata as Record<string, unknown>)
+      : {};
+
+  const nextMeta: Record<string, unknown> = {
+    ...currentMeta,
+    additional_category_ids: cleaned,
+  };
+
+  const { error } = await supabase
+    .from('products')
+    .update({ metadata: nextMeta })
+    .eq('id', productId);
+
+  if (error) {
+    throw new Error(error.message);
+  }
 }
 
 export async function updateProductInDb(product: Product): Promise<void> {
@@ -1063,6 +1126,13 @@ export async function updateProductInDb(product: Product): Promise<void> {
       .eq('id', product.id);
     if (fallbackErr) throw new Error(fallbackErr.message);
   }
+
+  // Persist additional linked categories inside existing metadata jsonb column
+  await updateProductAdditionalCategoriesInDb(
+    product.id,
+    product.categoryId,
+    product.additionalCategoryIds
+  );
 }
 
 export async function adjustProductStockInDb(productId: string, delta: number): Promise<void> {
@@ -1592,7 +1662,7 @@ export async function createProductMatrixInDb(input: ProductMatrixInput): Promis
     }
   }
 
-  const { error } = await supabase.rpc('admin_create_product_matrix', {
+  const { data, error } = await supabase.rpc('admin_create_product_matrix', {
     p_sku: input.sku,
     p_category_id: input.categoryId,
     p_name: input.name,
@@ -1611,6 +1681,15 @@ export async function createProductMatrixInDb(input: ProductMatrixInput): Promis
   });
 
   if (error) throw new Error(error.message);
+
+  const createdId = (data as { id?: string } | null)?.id;
+  if (createdId && input.additionalCategoryIds && input.additionalCategoryIds.length > 0) {
+    await updateProductAdditionalCategoriesInDb(
+      createdId,
+      input.categoryId,
+      input.additionalCategoryIds
+    );
+  }
 }
 
 export async function submitStockAlertInDb(payload: {

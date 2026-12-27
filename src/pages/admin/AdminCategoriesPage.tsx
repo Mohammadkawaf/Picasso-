@@ -3,6 +3,7 @@ import { Link, useOutletContext } from 'react-router-dom';
 import { FolderTree, ArrowLeft, Plus, Pencil, Eye, EyeOff, Trash2, X, Check } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { AdminRole, Category } from '../../types';
+import { productBelongsToCategory } from '../../utils/productCategories';
 
 export const AdminCategoriesPage: React.FC = () => {
   const { role } = useOutletContext<{ role: AdminRole }>();
@@ -96,7 +97,7 @@ export const AdminCategoriesPage: React.FC = () => {
 
       <div className="divide-y divide-white/[0.06]">
         {items.map((cat) => {
-          const count = products.filter((p) => p.categoryId === cat.id).length;
+          const count = products.filter((p) => productBelongsToCategory(p, cat)).length;
           const isEditing = editingId === cat.id;
           const isActive = cat.isActive !== false;
 

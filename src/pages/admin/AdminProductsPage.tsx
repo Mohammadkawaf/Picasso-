@@ -19,6 +19,10 @@ import { formatSYP } from '../../utils/currency';
 import { SHOE_SIZES } from '../../data/categories';
 import { SafeImage } from '../../components/common/SafeImage';
 import { compressImageFile } from '../../utils/imageCompression';
+import {
+  getProductAdditionalCategories,
+  getUniqueAdditionalCategoryIds,
+} from '../../utils/productCategories';
 
 const COLOR_PRESETS = [
   { name: 'أسود ملكي', hex: '#141416' },
@@ -53,6 +57,7 @@ export const AdminProductsPage: React.FC = () => {
   // 30-Second Matrix Product Builder State
   const [name, setName] = useState('');
   const [categoryId, setCategoryId] = useState(categories[0]?.id || '');
+  const [additionalCategoryIds, setAdditionalCategoryIds] = useState<string[]>([]);
   const [price, setPrice] = useState('');
   const [oldPrice, setOldPrice] = useState('');
   const [material, setMaterial] = useState('');
@@ -73,6 +78,7 @@ export const AdminProductsPage: React.FC = () => {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [editName, setEditName] = useState('');
   const [editCategoryId, setEditCategoryId] = useState('');
+  const [editAdditionalCategoryIds, setEditAdditionalCategoryIds] = useState<string[]>([]);
   const [editPrice, setEditPrice] = useState('');
   const [editOldPrice, setEditOldPrice] = useState('');
   const [editMaterial, setEditMaterial] = useState('');
@@ -233,6 +239,7 @@ export const AdminProductsPage: React.FC = () => {
       const ok = await createProductMatrix({
         sku: `PIC-${Math.floor(100 + Math.random() * 899)}`,
         categoryId: cat.id,
+        additionalCategoryIds: getUniqueAdditionalCategoryIds(cat.id, additionalCategoryIds),
         name: name.trim(),
         description: description.trim() || 'تصميم فاخر من مجموعة بيكاسو الجديدة.',
         price: numericPrice,
@@ -255,6 +262,7 @@ export const AdminProductsPage: React.FC = () => {
         setMatrixColors([{ name: 'أسود ملكي', hex: '#141416' }]);
         setMatrixQuantities({});
         setBulkQty('5');
+        setAdditionalCategoryIds([]);
         setShowAddForm(false);
       }
     } finally {
@@ -286,6 +294,9 @@ export const AdminProductsPage: React.FC = () => {
       setEditingProduct(product);
       setEditName(product.name);
       setEditCategoryId(product.categoryId);
+      setEditAdditionalCategoryIds(
+        getUniqueAdditionalCategoryIds(product.categoryId, product.additionalCategoryIds)
+      );
       setEditPrice(String(product.price));
       setEditOldPrice(product.oldPrice ? String(product.oldPrice) : '');
       setEditMaterial(product.material || '');
@@ -447,6 +458,11 @@ export const AdminProductsPage: React.FC = () => {
       categoryId: cat?.id || liveEditingProduct.categoryId,
       categorySlug: cat?.slug || liveEditingProduct.categorySlug,
       categoryName: cat?.name || liveEditingProduct.categoryName,
+      additionalCategoryIds: (() => {
+        const primaryId = cat?.id || liveEditingProduct.categoryId;
+        const cleaned = getUniqueAdditionalCategoryIds(primaryId, editAdditionalCategoryIds);
+        return cleaned.length > 0 ? cleaned : undefined;
+      })(),
       group: cat?.group || liveEditingProduct.group,
       price: numericPrice,
       oldPrice: editOldPrice.trim() ? Number(editOldPrice) : undefined,
@@ -548,10 +564,14 @@ export const AdminProductsPage: React.FC = () => {
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs text-[#B5B0A6]">التصنيف</label>
+              <label className="block text-xs text-[#B5B0A6]">التصنيف الأساسي</label>
               <select
                 value={categoryId}
-                onChange={(e) => setCategoryId(e.target.value)}
+                onChange={(e) => {
+                  const nextPrimary = e.target.value;
+                  setCategoryId(nextPrimary);
+                  setAdditionalCategoryIds((prev) => prev.filter((id) => id !== nextPrimary));
+                }}
                 className="w-full h-11 px-3.5 rounded-xl bg-[#19191F] border border-white/10 text-sm text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
               >
                 {categories.map((cat) => (
@@ -606,6 +626,46 @@ export const AdminProductsPage: React.FC = () => {
               />
             </div>
           </div>
+
+          {/* Additional Categories (Multi-Category Support) */}
+          {categories.length > 1 && (
+            <div className="space-y-2 p-3.5 rounded-xl bg-[#0E0E12] border border-white/[0.06]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[#FAF8F5]">
+                  تصنيفات إضافية (اختياري)
+                </span>
+                <span className="text-[11px] text-[#B5B0A6]">
+                  يظهر المنتج في التصنيف الأساسي وكل التصنيفات الإضافية المختارة معاً
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {categories
+                  .filter((cat) => cat.id !== (selectedCat?.id || categoryId))
+                  .map((cat) => {
+                    const checked = additionalCategoryIds.includes(cat.id);
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() =>
+                          setAdditionalCategoryIds((prev) =>
+                            checked ? prev.filter((id) => id !== cat.id) : [...prev, cat.id]
+                          )
+                        }
+                        className={`min-h-[36px] px-3 rounded-lg text-xs border transition-colors ${
+                          checked
+                            ? 'bg-[#D4AF37]/15 border-[#D4AF37] text-[#D4AF37] font-bold'
+                            : 'bg-[#19191F] border-white/10 text-[#B5B0A6] hover:text-[#FAF8F5] hover:border-white/25'
+                        }`}
+                      >
+                        {checked ? '✓ ' : '+ '}
+                        {cat.name}
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
 
           {/* Multi-Image Upload with WebP compression */}
           <div className="space-y-2.5">
@@ -918,10 +978,16 @@ export const AdminProductsPage: React.FC = () => {
               </div>
 
               <div className="space-y-1.5">
-                <label className="block text-xs text-[#B5B0A6]">التصنيف</label>
+                <label className="block text-xs text-[#B5B0A6]">التصنيف الأساسي</label>
                 <select
                   value={editCategoryId}
-                  onChange={(e) => setEditCategoryId(e.target.value)}
+                  onChange={(e) => {
+                    const nextPrimary = e.target.value;
+                    setEditCategoryId(nextPrimary);
+                    setEditAdditionalCategoryIds((prev) =>
+                      prev.filter((id) => id !== nextPrimary)
+                    );
+                  }}
                   className="w-full h-11 px-3.5 rounded-xl bg-[#19191F] border border-white/10 text-sm text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
                 >
                   {categories.map((cat) => (
@@ -963,6 +1029,46 @@ export const AdminProductsPage: React.FC = () => {
                 />
               </div>
             </div>
+
+            {/* Additional Categories Editor */}
+            {categories.length > 1 && (
+              <div className="space-y-2 p-3.5 rounded-xl bg-[#0E0E12] border border-white/[0.06]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#FAF8F5]">
+                    تصنيفات إضافية (اختياري)
+                  </span>
+                  <span className="text-[11px] text-[#B5B0A6]">
+                    مثال: أحذية سهرة + بوط شتوي معاً
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {categories
+                    .filter((cat) => cat.id !== editCategoryId)
+                    .map((cat) => {
+                      const checked = editAdditionalCategoryIds.includes(cat.id);
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() =>
+                            setEditAdditionalCategoryIds((prev) =>
+                              checked ? prev.filter((id) => id !== cat.id) : [...prev, cat.id]
+                            )
+                          }
+                          className={`min-h-[36px] px-3 rounded-lg text-xs border transition-colors ${
+                            checked
+                              ? 'bg-[#D4AF37]/15 border-[#D4AF37] text-[#D4AF37] font-bold'
+                              : 'bg-[#19191F] border-white/10 text-[#B5B0A6] hover:text-[#FAF8F5] hover:border-white/25'
+                          }`}
+                        >
+                          {checked ? '✓ ' : '+ '}
+                          {cat.name}
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-start">
               <div className="space-y-1.5 sm:col-span-2">
@@ -1461,8 +1567,17 @@ export const AdminProductsPage: React.FC = () => {
                       </div>
                     </div>
                   </td>
-                  <td className="py-3 px-4 text-xs text-[#B5B0A6] whitespace-nowrap">
-                    {p.categoryName}
+                  <td className="py-3 px-4 text-xs text-[#B5B0A6]">
+                    <p className="whitespace-nowrap">{p.categoryName}</p>
+                    {(() => {
+                      const extras = getProductAdditionalCategories(p, categories);
+                      if (extras.length === 0) return null;
+                      return (
+                        <p className="text-[11px] text-[#D4AF37]/90 mt-0.5">
+                          + {extras.map((c) => c.name).join(' · ')}
+                        </p>
+                      );
+                    })()}
                   </td>
                   <td className="py-3 px-4 text-xs font-bold text-[#D4AF37] tabular-nums whitespace-nowrap">
                     {formatSYP(p.price)}

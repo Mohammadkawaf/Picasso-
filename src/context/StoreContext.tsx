@@ -43,6 +43,7 @@ import {
   isShamCashConfigured,
 } from '../config/storeConfig';
 import { isSupabaseEnabled, supabase } from '../lib/supabase';
+import { getUniqueAdditionalCategoryIds } from '../utils/productCategories';
 import {
   addProductColorInDb,
   addProductImageInDb,
@@ -1577,6 +1578,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       categoryId: cat.id,
       categorySlug: cat.slug,
       categoryName: cat.name,
+      additionalCategoryIds: (() => {
+        const extra = getUniqueAdditionalCategoryIds(cat.id, input.additionalCategoryIds);
+        return extra.length > 0 ? extra : undefined;
+      })(),
       group: cat.group,
       colors,
       sizes: input.sizes,
@@ -1967,6 +1972,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     setAllCategories((prev) => prev.filter((c) => c.id !== categoryId));
+    setProducts((prev) =>
+      prev.map((p) => {
+        if (!p.additionalCategoryIds?.includes(categoryId)) return p;
+        const nextExtra = p.additionalCategoryIds.filter((id) => id !== categoryId);
+        return {
+          ...p,
+          additionalCategoryIds: nextExtra.length > 0 ? nextExtra : undefined,
+        };
+      })
+    );
     showToast('تم حذف التصنيف بنجاح', 'info');
   };
 

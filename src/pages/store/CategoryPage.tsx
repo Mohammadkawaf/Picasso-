@@ -1,10 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Search, SlidersHorizontal, RotateCcw } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { ProductCard } from '../../components/common/ProductCard';
 import { CategoryGroup } from '../../types';
 import { isProductSizeAvailable } from '../../config/storeConfig';
+import { POPULAR_SEARCH_CHIPS, searchProductsSmart } from '../../utils/smartSearch';
+import { productBelongsToCategory, productBelongsToGroup } from '../../utils/productCategories';
 
 export const CategoryPage: React.FC = () => {
   const { slug } = useParams<{ slug?: string }>();
@@ -21,6 +23,11 @@ export const CategoryPage: React.FC = () => {
   const [selectedSizeFilter, setSelectedSizeFilter] = useState<string>('');
   const [selectedColorFilter, setSelectedColorFilter] = useState<string>('');
 
+  // Keep local search input synced when navigating to /products?q=... from Navbar
+  useEffect(() => {
+    setLocalSearch(queryParam);
+  }, [queryParam]);
+
   const activeCategory = useMemo(
     () => categories.find((c) => c.slug === slug),
     [categories, slug]
@@ -30,15 +37,15 @@ export const CategoryPage: React.FC = () => {
   const scopedProducts = useMemo(() => {
     let list = [...products];
     if (activeCategory) {
-      list = list.filter((p) => p.categorySlug === activeCategory.slug);
+      list = list.filter((p) => productBelongsToCategory(p, activeCategory));
     } else if (initialGroup === 'shoes' || initialGroup === 'bags') {
-      list = list.filter((p) => p.group === initialGroup);
+      list = list.filter((p) => productBelongsToGroup(p, initialGroup, categories));
     }
     if (offersOnly) {
       list = list.filter((p) => p.oldPrice && p.oldPrice > p.price);
     }
     return list;
-  }, [products, activeCategory, initialGroup, offersOnly]);
+  }, [products, categories, activeCategory, initialGroup, offersOnly]);
 
   const availableSizesFacet = useMemo(() => {
     const sizeSet = new Set<string>();
@@ -64,21 +71,13 @@ export const CategoryPage: React.FC = () => {
     return Array.from(map.entries()).map(([name, hex]) => ({ name, hex }));
   }, [scopedProducts]);
 
-  const filteredProducts = useMemo(() => {
-    let list = [...scopedProducts];
+  const activeQuery = (localSearch || queryParam).trim();
 
-    const q = (localSearch || queryParam).trim().toLowerCase();
-    if (q) {
-      list = list.filter(
-        (p) =>
-          p.name.toLowerCase().includes(q) ||
-          p.description.toLowerCase().includes(q) ||
-          p.categoryName.toLowerCase().includes(q)
-      );
-    }
+  const { filteredProducts, isPartialMatchFallback } = useMemo(() => {
+    let baseList = [...scopedProducts];
 
     if (selectedSizeFilter) {
-      list = list.filter(
+      baseList = baseList.filter(
         (p) =>
           p.sizes?.includes(selectedSizeFilter) &&
           isProductSizeAvailable(p, selectedSizeFilter)
@@ -86,23 +85,33 @@ export const CategoryPage: React.FC = () => {
     }
 
     if (selectedColorFilter) {
-      list = list.filter((p) =>
+      baseList = baseList.filter((p) =>
         p.colors.some((c) => c.name === selectedColorFilter)
       );
     }
 
-    if (sortBy === 'price-asc') {
-      list.sort((a, b) => a.price - b.price);
-    } else if (sortBy === 'price-desc') {
-      list.sort((a, b) => b.price - a.price);
-    } else if (sortBy === 'newest') {
-      list.sort((a, b) => (b.isNew ? 1 : 0) - (a.isNew ? 1 : 0));
-    } else if (sortBy === 'bestseller') {
-      list.sort((a, b) => (b.isBestSeller ? 1 : 0) - (a.isBestSeller ? 1 : 0));
+    let list = baseList;
+    let partialFallback = false;
+
+    if (activeQuery) {
+      const smartResults = searchProductsSmart(baseList, activeQuery, categories);
+      list = smartResults.map((r) => r.product);
+      partialFallback =
+        smartResults.length > 0 && smartResults.every((r) => !r.isExactAllMatch);
     }
 
-    return list;
-  }, [scopedProducts, localSearch, queryParam, selectedSizeFilter, selectedColorFilter, sortBy]);
+    if (sortBy === 'price-asc') {
+      list = [...list].sort((a, b) => a.price - b.price);
+    } else if (sortBy === 'price-desc') {
+      list = [...list].sort((a, b) => b.price - a.price);
+    } else if (sortBy === 'newest') {
+      list = [...list].sort((a, b) => (b.isNew ? 1 : 0) - (a.isNew ? 1 : 0));
+    } else if (sortBy === 'bestseller') {
+      list = [...list].sort((a, b) => (b.isBestSeller ? 1 : 0) - (a.isBestSeller ? 1 : 0));
+    }
+
+    return { filteredProducts: list, isPartialMatchFallback: partialFallback };
+  }, [scopedProducts, categories, activeQuery, selectedSizeFilter, selectedColorFilter, sortBy]);
 
   const hasActiveFilters = Boolean(
     localSearch.trim() || selectedSizeFilter || selectedColorFilter
@@ -188,7 +197,7 @@ export const CategoryPage: React.FC = () => {
                 else next.delete('q');
                 setSearchParams(next, { replace: true });
               }}
-              placeholder="تصفية النتائج بالاسم..."
+              placeholder="ابحثي بالاسم، اللون، المقاس، الخامة (مثل: كعب أسود 38)..."
               className="w-full h-11 pr-10 pl-4 rounded-xl bg-[#121216] border border-white/10 text-sm text-[#FAF8F5] placeholder-[#7C776E] focus:outline-none focus:border-[#D4AF37]"
             />
           </div>
@@ -281,22 +290,59 @@ export const CategoryPage: React.FC = () => {
         )}
       </div>
 
+      {/* Smart Search Context Banner */}
+      {activeQuery && filteredProducts.length > 0 && (
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#B5B0A6]">
+          <p>
+            نتائج البحث الذكي عن{' '}
+            <span className="text-[#FAF8F5] font-semibold">«{activeQuery}»</span>
+            {isPartialMatchFallback && (
+              <span className="text-[#D4AF37] mr-2">
+                — لم يتطابق منتج واحد مع كل الكلمات، نعرض أقرب النتائج المتوفرة
+              </span>
+            )}
+          </p>
+        </div>
+      )}
+
       {/* Results Grid */}
       {filteredProducts.length === 0 ? (
-        <div className="py-16 text-center rounded-2xl bg-[#121216] border border-white/[0.06] px-6">
-          <p className="text-base font-semibold text-[#FAF8F5] mb-2">
-            لم يتم العثور على منتجات مطابقة
-          </p>
-          <p className="text-sm text-[#B5B0A6] mb-6">
-            جربي تغيير كلمة البحث أو الفلاتر المحددة أو تصفح جميع تصنيفات بيكاسو.
-          </p>
-          <button
-            type="button"
-            onClick={resetAllFilters}
-            className="inline-flex items-center justify-center min-h-[44px] px-6 py-2.5 rounded-xl bg-[#D4AF37] text-[#0A0A0C] text-sm font-bold"
-          >
-            إعادة ضبط الفلاتر
-          </button>
+        <div className="py-16 text-center rounded-2xl bg-[#121216] border border-white/[0.06] px-6 space-y-5">
+          <div className="space-y-2">
+            <p className="text-base font-semibold text-[#FAF8F5]">
+              لم يتم العثور على منتجات مطابقة
+              {activeQuery ? ` لـ «${activeQuery}»` : ''}
+            </p>
+            <p className="text-sm text-[#B5B0A6]">
+              جربي كلمات أبسط مثل اللون أو النوع أو المقاس، أو اختاري من المقترحات التالية:
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {POPULAR_SEARCH_CHIPS.map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                onClick={() => {
+                  setLocalSearch(chip);
+                  const next = new URLSearchParams(searchParams);
+                  next.set('q', chip);
+                  setSearchParams(next, { replace: true });
+                }}
+                className="min-h-[38px] px-3.5 rounded-lg bg-[#19191F] border border-white/10 text-xs text-[#D4AF37] hover:border-[#D4AF37]/60 transition-colors"
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
+          <div>
+            <button
+              type="button"
+              onClick={resetAllFilters}
+              className="inline-flex items-center justify-center min-h-[44px] px-6 py-2.5 rounded-xl bg-[#D4AF37] text-[#0A0A0C] text-sm font-bold"
+            >
+              إعادة ضبط الفلاتر
+            </button>
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6">
