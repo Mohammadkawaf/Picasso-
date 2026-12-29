@@ -129,13 +129,14 @@ async function buildVapidAuthHeader(
   endpoint: string,
   subject: string,
   publicKeyB64: string,
-  privateKey: CryptoKey
+  privateKey: CryptoKey,
+  nowSec: number = Math.floor(Date.now() / 1000)
 ): Promise<string> {
   const origin = new URL(endpoint).origin;
   const headerB64 = bytesToBase64Url(
     textEncoder.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' }))
   );
-  const exp = Math.floor(Date.now() / 1000) + 12 * 60 * 60;
+  const exp = nowSec + 12 * 60 * 60;
   const payloadB64 = bytesToBase64Url(
     textEncoder.encode(JSON.stringify({ aud: origin, exp, sub: subject }))
   );
@@ -307,7 +308,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   let sent = 0;
   let failed = 0;
   const staleIds: string[] = [];
-  const errors: Array<{ statusCode: number; detail: string }> = [];
+  const errors: Array<{ statusCode: number; detail: string; fcmDate?: string; skewed?: boolean }> = [];
 
   await Promise.all(
     subscriptions.map(async (sub) => {
@@ -342,7 +343,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           ? new Uint8Array(details.body)
           : new Uint8Array(0);
 
-        const res = await fetch(details.endpoint, {
+        let res = await fetch(details.endpoint, {
           method: 'POST',
           headers,
           body: bodyBytes,
@@ -353,10 +354,42 @@ Deno.serve(async (req: Request): Promise<Response> => {
           return;
         }
 
+        let rawBody = (await res.text()).replace(/https?:\/\/\S+/g, '[url]').slice(0, 180);
+        const fcmDate = res.headers.get('date') || '';
+        const serverDate = new Date().toUTCString();
+        const fcmMs = Date.parse(fcmDate);
+        const skewed =
+          !Number.isNaN(fcmMs) && Math.abs(fcmMs - Date.now()) > 60 * 60 * 1000;
+
+        // If push service clock differs significantly from container clock, retry once using its Date header
+        if (res.status === 403 && skewed) {
+          const retryAuth = await buildVapidAuthHeader(
+            sub.endpoint,
+            vapidSubject,
+            vapidPublicKey,
+            keyCheck.key!,
+            Math.floor(fcmMs / 1000)
+          );
+          headers.set('Authorization', retryAuth);
+          res = await fetch(details.endpoint, {
+            method: 'POST',
+            headers,
+            body: bodyBytes,
+          });
+          if (res.ok || res.status === 201) {
+            sent += 1;
+            return;
+          }
+          rawBody = (await res.text()).replace(/https?:\/\/\S+/g, '[url]').slice(0, 180);
+        }
+
         failed += 1;
-        const rawBody = (await res.text()).replace(/https?:\/\/\S+/g, '[url]').slice(0, 180);
-        errors.push({ statusCode: res.status, detail: rawBody });
-        console.error('send-push dispatch error:', res.status, rawBody);
+        errors.push({ statusCode: res.status, detail: rawBody, fcmDate, skewed });
+        console.error('send-push dispatch error:', res.status, rawBody, {
+          serverDate,
+          fcmDate,
+          skewed,
+        });
 
         if (res.status === 404 || res.status === 410) {
           staleIds.push(sub.id);
@@ -382,12 +415,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
           pubMatchesAppKey:
             vapidPublicKey ===
             'BEtaUmm5RwYJWsueaduTag-RnfBaFskIvPbxFwsPE6dyT8PDu646NTboToOazzNb3-fE4TFc90jHWtqE-CuY9Dw',
-          pubEndsEq: vapidPublicKey.endsWith('='),
           pubLen: keyCheck.pubBytes,
           privLen: keyCheck.privBytes,
           subjectOk:
             /^mailto:[^\s@]+@[^\s@]+\.[^\s@]+$/.test(vapidSubject) ||
             /^https:\/\/[^\s]+$/.test(vapidSubject),
+          serverDate: new Date().toUTCString(),
           endpointHosts: Array.from(
             new Set(
               subscriptions.map((s) => {
