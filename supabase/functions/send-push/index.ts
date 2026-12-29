@@ -326,15 +326,48 @@ Deno.serve(async (req: Request): Promise<Response> => {
           contentEncoding: 'aes128gcm',
         });
 
-        const authorization = await buildVapidAuthHeader(
-          sub.endpoint,
-          vapidSubject,
-          vapidPublicKey,
-          keyCheck.key!
+        const origin = new URL(sub.endpoint).origin;
+        const pathPrefix = new URL(sub.endpoint).pathname.slice(0, 12);
+        const expNow = Math.floor(Date.now() / 1000);
+        const jwtHeaderB64 = bytesToBase64Url(
+          textEncoder.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' }))
         );
+        const jwtPayloadB64 = bytesToBase64Url(
+          textEncoder.encode(
+            JSON.stringify({ aud: origin, exp: expNow + 12 * 60 * 60, sub: vapidSubject })
+          )
+        );
+        const unsignedJwt = `${jwtHeaderB64}.${jwtPayloadB64}`;
+        const rawSigBuffer = await crypto.subtle.sign(
+          { name: 'ECDSA', hash: 'SHA-256' },
+          keyCheck.key!,
+          textEncoder.encode(unsignedJwt)
+        );
+        const rawSigBytes = new Uint8Array(rawSigBuffer);
+        const jwtToken = `${unsignedJwt}.${bytesToBase64Url(rawSigBytes)}`;
+
+        // Self-verify the exact signature in Deno runtime using the public key
+        let localVerify = false;
+        try {
+          const pubVerifyKey = await crypto.subtle.importKey(
+            'raw',
+            base64UrlToBytes(vapidPublicKey),
+            { name: 'ECDSA', namedCurve: 'P-256' },
+            false,
+            ['verify']
+          );
+          localVerify = await crypto.subtle.verify(
+            { name: 'ECDSA', hash: 'SHA-256' },
+            pubVerifyKey,
+            rawSigBytes,
+            textEncoder.encode(unsignedJwt)
+          );
+        } catch {
+          localVerify = false;
+        }
 
         const headers = new Headers();
-        headers.set('Authorization', authorization);
+        headers.set('Authorization', `vapid t=${jwtToken}, k=${vapidPublicKey}`);
         headers.set('Content-Encoding', 'aes128gcm');
         headers.set('Content-Type', 'application/octet-stream');
         headers.set('TTL', '86400');
@@ -356,39 +389,47 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
         let rawBody = (await res.text()).replace(/https?:\/\/\S+/g, '[url]').slice(0, 180);
         const fcmDate = res.headers.get('date') || '';
-        const serverDate = new Date().toUTCString();
-        const fcmMs = Date.parse(fcmDate);
-        const skewed =
-          !Number.isNaN(fcmMs) && Math.abs(fcmMs - Date.now()) > 60 * 60 * 1000;
 
-        // If push service clock differs significantly from container clock, retry once using its Date header
-        if (res.status === 403 && skewed) {
-          const retryAuth = await buildVapidAuthHeader(
-            sub.endpoint,
-            vapidSubject,
-            vapidPublicKey,
-            keyCheck.key!,
-            Math.floor(fcmMs / 1000)
-          );
-          headers.set('Authorization', retryAuth);
-          res = await fetch(details.endpoint, {
+        // Fallback: try RFC draft-02 header format (WebPush + Crypto-Key) if RFC 8292 returns 403
+        let fallbackStatus = 0;
+        if (res.status === 403) {
+          const fbHeaders = new Headers();
+          fbHeaders.set('Authorization', `WebPush ${jwtToken}`);
+          fbHeaders.set('Crypto-Key', `p256ecdsa=${vapidPublicKey}`);
+          fbHeaders.set('Content-Encoding', 'aes128gcm');
+          fbHeaders.set('Content-Type', 'application/octet-stream');
+          fbHeaders.set('TTL', '86400');
+
+          const fbRes = await fetch(details.endpoint, {
             method: 'POST',
-            headers,
+            headers: fbHeaders,
             body: bodyBytes,
           });
-          if (res.ok || res.status === 201) {
+          fallbackStatus = fbRes.status;
+          if (fbRes.ok || fbRes.status === 201) {
             sent += 1;
             return;
           }
-          rawBody = (await res.text()).replace(/https?:\/\/\S+/g, '[url]').slice(0, 180);
+          res = fbRes;
+          rawBody = (await fbRes.text()).replace(/https?:\/\/\S+/g, '[url]').slice(0, 180);
         }
 
         failed += 1;
-        errors.push({ statusCode: res.status, detail: rawBody, fcmDate, skewed });
-        console.error('send-push dispatch error:', res.status, rawBody, {
-          serverDate,
+        errors.push({
+          statusCode: res.status,
+          detail: rawBody,
           fcmDate,
-          skewed,
+          localVerify,
+          sigLen: rawSigBytes.length,
+          pathPrefix,
+          fallbackStatus,
+        } as { statusCode: number; detail: string; fcmDate?: string; skewed?: boolean });
+        console.error('send-push dispatch error:', res.status, rawBody, {
+          fcmDate,
+          localVerify,
+          sigLen: rawSigBytes.length,
+          pathPrefix,
+          fallbackStatus,
         });
 
         if (res.status === 404 || res.status === 410) {
@@ -415,23 +456,14 @@ Deno.serve(async (req: Request): Promise<Response> => {
           pubMatchesAppKey:
             vapidPublicKey ===
             'BEtaUmm5RwYJWsueaduTag-RnfBaFskIvPbxFwsPE6dyT8PDu646NTboToOazzNb3-fE4TFc90jHWtqE-CuY9Dw',
+          pubStrLen: vapidPublicKey.length,
+          privStrLen: vapidPrivateKey.length,
           pubLen: keyCheck.pubBytes,
           privLen: keyCheck.privBytes,
           subjectOk:
             /^mailto:[^\s@]+@[^\s@]+\.[^\s@]+$/.test(vapidSubject) ||
             /^https:\/\/[^\s]+$/.test(vapidSubject),
           serverDate: new Date().toUTCString(),
-          endpointHosts: Array.from(
-            new Set(
-              subscriptions.map((s) => {
-                try {
-                  return new URL(s.endpoint).host;
-                } catch {
-                  return 'invalid';
-                }
-              })
-            )
-          ),
         }
       : undefined;
 
