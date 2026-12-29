@@ -84,18 +84,20 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse({ error: 'Method not allowed' }, 405);
   }
 
-  const webhookSecret = Deno.env.get('PUSH_WEBHOOK_SECRET') || '';
-  const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
-  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
-  const vapidPublicKey = Deno.env.get('VAPID_PUBLIC_KEY') || '';
-  const vapidPrivateKey = Deno.env.get('VAPID_PRIVATE_KEY') || '';
-  const vapidSubject = Deno.env.get('VAPID_SUBJECT') || 'mailto:picasso@example.com';
+  const cleanSecret = (val: string) => val.trim().replace(/^["']|["']$/g, '').trim();
+
+  const webhookSecret = cleanSecret(Deno.env.get('PUSH_WEBHOOK_SECRET') || '');
+  const supabaseUrl = cleanSecret(Deno.env.get('SUPABASE_URL') || '');
+  const serviceRoleKey = cleanSecret(Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '');
+  const vapidPublicKey = cleanSecret(Deno.env.get('VAPID_PUBLIC_KEY') || '');
+  const vapidPrivateKey = cleanSecret(Deno.env.get('VAPID_PRIVATE_KEY') || '');
+  const vapidSubject = cleanSecret(Deno.env.get('VAPID_SUBJECT') || 'mailto:picasso@example.com');
 
   if (!webhookSecret || !supabaseUrl || !serviceRoleKey || !vapidPublicKey || !vapidPrivateKey) {
     return jsonResponse({ error: 'Server push secrets are not configured' }, 500);
   }
 
-  const providedSecret = req.headers.get('x-webhook-secret') || '';
+  const providedSecret = cleanSecret(req.headers.get('x-webhook-secret') || '');
   if (!providedSecret || !timingSafeEqual(providedSecret, webhookSecret)) {
     return jsonResponse({ error: 'Unauthorized' }, 401);
   }
@@ -163,7 +165,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse({ sent: 0, skipped: 'no_subscriptions' }, 200);
   }
 
-  webpush.setVapidDetails(vapidSubject, vapidPublicKey, vapidPrivateKey);
+  try {
+    webpush.setVapidDetails(vapidSubject, vapidPublicKey, vapidPrivateKey);
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error('send-push setVapidDetails failed:', msg.slice(0, 200));
+    return jsonResponse({ sent: 0, failed: subscriptions.length, pruned: 0, error: msg.slice(0, 200) }, 200);
+  }
 
   const pushPayload = JSON.stringify({
     title: record.title || 'PICASSO – بيكاسو',
@@ -177,6 +185,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   let sent = 0;
   let failed = 0;
   const staleIds: string[] = [];
+  const errors: Array<{ statusCode: number; detail: string }> = [];
 
   await Promise.all(
     subscriptions.map(async (sub) => {
@@ -199,6 +208,15 @@ Deno.serve(async (req: Request): Promise<Response> => {
           typeof err === 'object' && err !== null && 'statusCode' in err
             ? Number((err as { statusCode?: number }).statusCode)
             : 0;
+        const rawBody =
+          typeof err === 'object' && err !== null && 'body' in err
+            ? String((err as { body?: unknown }).body || '')
+            : '';
+        const errMsg = err instanceof Error ? err.message : String(err);
+        const detail = (rawBody || errMsg).replace(/https?:\/\/\S+/g, '[url]').slice(0, 180);
+        errors.push({ statusCode, detail });
+        console.error('send-push dispatch error:', statusCode, detail);
+
         if (statusCode === 404 || statusCode === 410) {
           staleIds.push(sub.id);
         }
@@ -210,5 +228,5 @@ Deno.serve(async (req: Request): Promise<Response> => {
     await supabase.from('push_subscriptions').delete().in('id', staleIds);
   }
 
-  return jsonResponse({ sent, failed, pruned: staleIds.length }, 200);
+  return jsonResponse({ sent, failed, pruned: staleIds.length, ...(errors.length > 0 ? { errors } : {}) }, 200);
 });
