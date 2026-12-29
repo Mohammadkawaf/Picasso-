@@ -1,9 +1,10 @@
 // Supabase Edge Function: send-push
-// Triggered by a Supabase Database Webhook on INSERT into public.notifications.
+// Triggered by a Supabase Database Trigger / Webhook on INSERT into public.notifications.
 // Enforces strict server-side routing:
 //   - target_staff_role IS NOT NULL  -> ONLY active staff members (manager + supervisor)
 //   - recipient_user_id IS NOT NULL  -> ONLY that exact customer user_id
 //   - Otherwise                      -> fail closed (no broadcast)
+// Signs RFC 8292 ES256 VAPID JWTs using native Web Crypto (immune to Deno/Node jws quirks).
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3.6.7';
@@ -34,16 +35,118 @@ interface PushSubRow {
   auth: string;
 }
 
+const textEncoder = new TextEncoder();
+
+function cleanSecret(val: string): string {
+  return val.trim().replace(/^["']|["']$/g, '').trim();
+}
+
 function timingSafeEqual(a: string, b: string): boolean {
-  const enc = new TextEncoder();
-  const ab = enc.encode(a);
-  const bb = enc.encode(b);
+  const ab = textEncoder.encode(a);
+  const bb = textEncoder.encode(b);
   if (ab.length !== bb.length) return false;
   let diff = 0;
   for (let i = 0; i < ab.length; i += 1) {
     diff |= ab[i] ^ bb[i];
   }
   return diff === 0;
+}
+
+function base64UrlToBytes(input: string): Uint8Array {
+  const padded = input.replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (padded.length % 4)) % 4;
+  const binary = atob(padded + '='.repeat(padLen));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function importVapidPrivateKey(
+  publicKeyB64: string,
+  privateKeyB64: string
+): Promise<{ key: CryptoKey | null; error?: string; pubBytes: number; privBytes: number }> {
+  let pubRaw: Uint8Array;
+  let privRaw: Uint8Array;
+  try {
+    pubRaw = base64UrlToBytes(publicKeyB64);
+    privRaw = base64UrlToBytes(privateKeyB64);
+  } catch {
+    return { key: null, error: 'invalid_base64url_keys', pubBytes: 0, privBytes: 0 };
+  }
+
+  if (pubRaw.length !== 65 || pubRaw[0] !== 0x04) {
+    return {
+      key: null,
+      error: `invalid_public_key_length_${pubRaw.length}`,
+      pubBytes: pubRaw.length,
+      privBytes: privRaw.length,
+    };
+  }
+
+  if (privRaw.length !== 32) {
+    return {
+      key: null,
+      error: `invalid_private_key_length_${privRaw.length}`,
+      pubBytes: pubRaw.length,
+      privBytes: privRaw.length,
+    };
+  }
+
+  const x = bytesToBase64Url(pubRaw.slice(1, 33));
+  const y = bytesToBase64Url(pubRaw.slice(33, 65));
+  const d = bytesToBase64Url(privRaw);
+
+  try {
+    const key = await crypto.subtle.importKey(
+      'jwk',
+      { kty: 'EC', crv: 'P-256', x, y, d },
+      { name: 'ECDSA', namedCurve: 'P-256' },
+      false,
+      ['sign']
+    );
+    return { key, pubBytes: pubRaw.length, privBytes: privRaw.length };
+  } catch {
+    return {
+      key: null,
+      error: 'vapid_keypair_mismatch',
+      pubBytes: pubRaw.length,
+      privBytes: privRaw.length,
+    };
+  }
+}
+
+async function buildVapidAuthHeader(
+  endpoint: string,
+  subject: string,
+  publicKeyB64: string,
+  privateKey: CryptoKey
+): Promise<string> {
+  const origin = new URL(endpoint).origin;
+  const headerB64 = bytesToBase64Url(
+    textEncoder.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' }))
+  );
+  const exp = Math.floor(Date.now() / 1000) + 12 * 60 * 60;
+  const payloadB64 = bytesToBase64Url(
+    textEncoder.encode(JSON.stringify({ aud: origin, exp, sub: subject }))
+  );
+  const unsigned = `${headerB64}.${payloadB64}`;
+  const sigBuffer = await crypto.subtle.sign(
+    { name: 'ECDSA', hash: 'SHA-256' },
+    privateKey,
+    textEncoder.encode(unsigned)
+  );
+  const sigB64 = bytesToBase64Url(new Uint8Array(sigBuffer));
+  return `vapid t=${unsigned}.${sigB64}, k=${publicKeyB64}`;
 }
 
 function resolveTargetUrl(record: NotificationRecord, mode: 'staff' | 'customer'): string {
@@ -63,7 +166,11 @@ function resolveTargetUrl(record: NotificationRecord, mode: 'staff' | 'customer'
     return '/admin/orders';
   }
 
-  if (type === 'restock_alert' && record.reference_id && /^[0-9a-f-]{36}$/i.test(record.reference_id)) {
+  if (
+    type === 'restock_alert' &&
+    record.reference_id &&
+    /^[0-9a-f-]{36}$/i.test(record.reference_id)
+  ) {
     return `/product/${record.reference_id}`;
   }
   if (refType === 'reservation' || type.startsWith('reservation_')) {
@@ -84,14 +191,16 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse({ error: 'Method not allowed' }, 405);
   }
 
-  const cleanSecret = (val: string) => val.trim().replace(/^["']|["']$/g, '').trim();
-
   const webhookSecret = cleanSecret(Deno.env.get('PUSH_WEBHOOK_SECRET') || '');
   const supabaseUrl = cleanSecret(Deno.env.get('SUPABASE_URL') || '');
   const serviceRoleKey = cleanSecret(Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '');
   const vapidPublicKey = cleanSecret(Deno.env.get('VAPID_PUBLIC_KEY') || '');
   const vapidPrivateKey = cleanSecret(Deno.env.get('VAPID_PRIVATE_KEY') || '');
-  const vapidSubject = cleanSecret(Deno.env.get('VAPID_SUBJECT') || 'mailto:picasso@example.com');
+  const rawSubject = cleanSecret(Deno.env.get('VAPID_SUBJECT') || 'mailto:picasso@example.com');
+  const vapidSubject =
+    rawSubject.startsWith('mailto:') || rawSubject.startsWith('https://')
+      ? rawSubject
+      : `mailto:${rawSubject}`;
 
   if (!webhookSecret || !supabaseUrl || !serviceRoleKey || !vapidPublicKey || !vapidPrivateKey) {
     return jsonResponse({ error: 'Server push secrets are not configured' }, 500);
@@ -136,7 +245,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
 
     targetUserIds = Array.from(
-      new Set((staffRows || []).map((row: { user_id: string | null }) => String(row.user_id || '')).filter(Boolean))
+      new Set(
+        (staffRows || [])
+          .map((row: { user_id: string | null }) => String(row.user_id || ''))
+          .filter(Boolean)
+      )
     );
   } else if (record.recipient_user_id) {
     // Customer notifications go ONLY to that exact customer user_id.
@@ -165,12 +278,21 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse({ sent: 0, skipped: 'no_subscriptions' }, 200);
   }
 
-  try {
-    webpush.setVapidDetails(vapidSubject, vapidPublicKey, vapidPrivateKey);
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.error('send-push setVapidDetails failed:', msg.slice(0, 200));
-    return jsonResponse({ sent: 0, failed: subscriptions.length, pruned: 0, error: msg.slice(0, 200) }, 200);
+  // Verify mathematically that VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY form a valid matching P-256 pair
+  const keyCheck = await importVapidPrivateKey(vapidPublicKey, vapidPrivateKey);
+  if (!keyCheck.key) {
+    console.error('send-push key check failed:', keyCheck.error, keyCheck.pubBytes, keyCheck.privBytes);
+    return jsonResponse(
+      {
+        sent: 0,
+        failed: subscriptions.length,
+        pruned: 0,
+        error: keyCheck.error,
+        pubBytes: keyCheck.pubBytes,
+        privBytes: keyCheck.privBytes,
+      },
+      200
+    );
   }
 
   const pushPayload = JSON.stringify({
@@ -190,36 +312,62 @@ Deno.serve(async (req: Request): Promise<Response> => {
   await Promise.all(
     subscriptions.map(async (sub) => {
       try {
-        await webpush.sendNotification(
-          {
-            endpoint: sub.endpoint,
-            keys: {
-              p256dh: sub.p256dh,
-              auth: sub.auth,
-            },
+        const pushSub = {
+          endpoint: sub.endpoint,
+          keys: {
+            p256dh: sub.p256dh,
+            auth: sub.auth,
           },
-          pushPayload,
-          { TTL: 86400 }
-        );
-        sent += 1;
-      } catch (err: unknown) {
-        failed += 1;
-        const statusCode =
-          typeof err === 'object' && err !== null && 'statusCode' in err
-            ? Number((err as { statusCode?: number }).statusCode)
-            : 0;
-        const rawBody =
-          typeof err === 'object' && err !== null && 'body' in err
-            ? String((err as { body?: unknown }).body || '')
-            : '';
-        const errMsg = err instanceof Error ? err.message : String(err);
-        const detail = (rawBody || errMsg).replace(/https?:\/\/\S+/g, '[url]').slice(0, 180);
-        errors.push({ statusCode, detail });
-        console.error('send-push dispatch error:', statusCode, detail);
+        };
 
-        if (statusCode === 404 || statusCode === 410) {
+        const details = webpush.generateRequestDetails(pushSub, pushPayload, {
+          TTL: 86400,
+          contentEncoding: 'aes128gcm',
+        });
+
+        const authorization = await buildVapidAuthHeader(
+          sub.endpoint,
+          vapidSubject,
+          vapidPublicKey,
+          keyCheck.key!
+        );
+
+        const headers = new Headers();
+        headers.set('Authorization', authorization);
+        headers.set('Content-Encoding', 'aes128gcm');
+        headers.set('Content-Type', 'application/octet-stream');
+        headers.set('TTL', '86400');
+
+        const bodyBytes = details.body
+          ? new Uint8Array(details.body)
+          : new Uint8Array(0);
+
+        const res = await fetch(details.endpoint, {
+          method: 'POST',
+          headers,
+          body: bodyBytes,
+        });
+
+        if (res.ok || res.status === 201) {
+          sent += 1;
+          return;
+        }
+
+        failed += 1;
+        const rawBody = (await res.text()).replace(/https?:\/\/\S+/g, '[url]').slice(0, 180);
+        errors.push({ statusCode: res.status, detail: rawBody });
+        console.error('send-push dispatch error:', res.status, rawBody);
+
+        if (res.status === 404 || res.status === 410) {
           staleIds.push(sub.id);
         }
+      } catch (err: unknown) {
+        failed += 1;
+        const errMsg = (err instanceof Error ? err.message : String(err))
+          .replace(/https?:\/\/\S+/g, '[url]')
+          .slice(0, 180);
+        errors.push({ statusCode: 0, detail: errMsg });
+        console.error('send-push exception:', errMsg);
       }
     })
   );
@@ -228,5 +376,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
     await supabase.from('push_subscriptions').delete().in('id', staleIds);
   }
 
-  return jsonResponse({ sent, failed, pruned: staleIds.length, ...(errors.length > 0 ? { errors } : {}) }, 200);
+  return jsonResponse(
+    { sent, failed, pruned: staleIds.length, ...(errors.length > 0 ? { errors } : {}) },
+    200
+  );
 });
