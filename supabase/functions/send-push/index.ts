@@ -376,8 +376,39 @@ Deno.serve(async (req: Request): Promise<Response> => {
     await supabase.from('push_subscriptions').delete().in('id', staleIds);
   }
 
+  const diag =
+    errors.length > 0
+      ? {
+          pubMatchesAppKey:
+            vapidPublicKey ===
+            'BEtaUmm5RwYJWsueaduTag-RnfBaFskIvPbxFwsPE6dyT8PDu646NTboToOazzNb3-fE4TFc90jHWtqE-CuY9Dw',
+          pubEndsEq: vapidPublicKey.endsWith('='),
+          pubLen: keyCheck.pubBytes,
+          privLen: keyCheck.privBytes,
+          subjectOk:
+            /^mailto:[^\s@]+@[^\s@]+\.[^\s@]+$/.test(vapidSubject) ||
+            /^https:\/\/[^\s]+$/.test(vapidSubject),
+          endpointHosts: Array.from(
+            new Set(
+              subscriptions.map((s) => {
+                try {
+                  return new URL(s.endpoint).host;
+                } catch {
+                  return 'invalid';
+                }
+              })
+            )
+          ),
+        }
+      : undefined;
+
   return jsonResponse(
-    { sent, failed, pruned: staleIds.length, ...(errors.length > 0 ? { errors } : {}) },
+    {
+      sent,
+      failed,
+      pruned: staleIds.length,
+      ...(errors.length > 0 ? { errors, diag } : {}),
+    },
     200
   );
 });

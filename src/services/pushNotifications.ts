@@ -171,6 +171,30 @@ export async function getPushSubscriptionState(): Promise<PushStatusState> {
   }
 }
 
+function cleanPublicKey(val: string): string {
+  return val.trim().replace(/^["']|["']$/g, '').trim();
+}
+
+function keysEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function doesSubscriptionMatchKey(sub: PushSubscription, expectedKeyB64: string): boolean {
+  const existing = sub.options?.applicationServerKey;
+  if (!existing) return true;
+  try {
+    const existingBytes = new Uint8Array(existing);
+    const expectedBytes = urlBase64ToUint8Array(expectedKeyB64);
+    return keysEqual(existingBytes, expectedBytes);
+  } catch {
+    return true;
+  }
+}
+
 export async function subscribeDeviceToPush(
   userId: string
 ): Promise<{ ok: boolean; state: PushStatusState; message: string }> {
@@ -231,12 +255,23 @@ export async function subscribeDeviceToPush(
     };
   }
 
+  const activeKey = cleanPublicKey(vapidPublicKey);
+
   try {
     let subscription = await reg.pushManager.getSubscription();
+    if (subscription && !doesSubscriptionMatchKey(subscription, activeKey)) {
+      const oldEndpoint = subscription.endpoint;
+      await subscription.unsubscribe().catch(() => false);
+      if (isSupabaseEnabled && supabase && oldEndpoint) {
+        await supabase.from('push_subscriptions').delete().eq('endpoint', oldEndpoint);
+      }
+      subscription = null;
+    }
+
     if (!subscription) {
       subscription = await reg.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(vapidPublicKey) as BufferSource,
+        applicationServerKey: urlBase64ToUint8Array(activeKey) as BufferSource,
       });
     }
 
@@ -267,11 +302,26 @@ export async function syncExistingPushSubscription(userId: string): Promise<void
   if (!userId || !isWebPushSupported() || !isPushConfigured()) return;
   if (Notification.permission !== 'granted') return;
 
+  const activeKey = cleanPublicKey(vapidPublicKey);
+
   try {
     const reg = await getReadyServiceWorker();
     if (!reg) return;
-    const subscription = await reg.pushManager.getSubscription();
+    let subscription = await reg.pushManager.getSubscription();
     if (!subscription) return;
+
+    if (!doesSubscriptionMatchKey(subscription, activeKey)) {
+      const oldEndpoint = subscription.endpoint;
+      await subscription.unsubscribe().catch(() => false);
+      if (isSupabaseEnabled && supabase && oldEndpoint) {
+        await supabase.from('push_subscriptions').delete().eq('endpoint', oldEndpoint);
+      }
+      subscription = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(activeKey) as BufferSource,
+      });
+    }
+
     await saveSubscriptionToSupabase(subscription, userId);
   } catch {
     // Silent background sync — never interrupt UX
