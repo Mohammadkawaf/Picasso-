@@ -45,6 +45,12 @@ import {
 import { isSupabaseEnabled, supabase } from '../lib/supabase';
 import { getUniqueAdditionalCategoryIds } from '../utils/productCategories';
 import {
+  isPushConfigured,
+  subscribeDeviceToPush,
+  syncExistingPushSubscription,
+  unsubscribeDeviceFromPush,
+} from '../services/pushNotifications';
+import {
   addProductColorInDb,
   addProductImageInDb,
   addStaffInDb,
@@ -494,13 +500,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
   }, [showToast]);
 
-  const pushBrowserNotification = useCallback((title: string, body?: string) => {
+  const pushBrowserNotification = useCallback((title: string, body?: string, tag?: string) => {
     if (typeof window === 'undefined' || !('Notification' in window)) return;
     if (Notification.permission === 'granted') {
       try {
         new Notification(title, {
           body: body || '',
           icon: '/pwa-192x192.png',
+          ...(tag ? { tag } : {}),
         });
       } catch {
         // Ignore in WebViews blocking Notification constructor
@@ -509,6 +516,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const requestBrowserNotifications = useCallback(async (): Promise<boolean> => {
+    if (user?.id && isPushConfigured()) {
+      const result = await subscribeDeviceToPush(user.id);
+      showToast(result.message, result.ok ? 'success' : 'info');
+      return result.ok;
+    }
+
     if (typeof window === 'undefined' || !('Notification' in window)) {
       showToast('هذا المتصفح لا يدعم تنبيهات النظام الخارجية', 'info');
       return false;
@@ -528,7 +541,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch {
       return false;
     }
-  }, [showToast]);
+  }, [showToast, user?.id]);
 
   const dismissToast = (id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -805,6 +818,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           if (payload.eventType === 'INSERT') {
             const newRow = payload.new as
               | {
+                  id?: string;
                   recipient_user_id?: string | null;
                   target_staff_role?: string | null;
                   title?: string;
@@ -814,7 +828,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             if (newRow?.recipient_user_id === user.id && newRow?.title) {
               showToast(newRow.title, 'info');
               playNotificationChime();
-              pushBrowserNotification(newRow.title, newRow.body || '');
+              pushBrowserNotification(
+                newRow.title,
+                newRow.body || '',
+                newRow.id ? `picasso-${newRow.id}` : undefined
+              );
             } else if (newRow?.target_staff_role && staffRole && newRow?.title) {
               playNotificationChime();
             }
@@ -830,6 +848,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     };
   }, [user?.id, staffRole, hydrateFromSupabase, showToast, pushBrowserNotification, playNotificationChime]);
+
+  // Keep an already-granted Web Push subscription bound to the active authenticated user
+  useEffect(() => {
+    if (!isSupabaseEnabled || !user?.id) return;
+    void syncExistingPushSubscription(user.id);
+  }, [user?.id]);
 
   const isShamCashReady = isShamCashConfigured(shamCashSettings);
 
@@ -1089,6 +1113,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const logoutSession = async () => {
     if (isSupabaseEnabled && supabase) {
+      // Remove this device's push subscription BEFORE signing out so shared devices never leak notifications
+      await unsubscribeDeviceFromPush();
       await supabase.auth.signOut();
       await hydrateFromSupabase();
     } else {
@@ -2169,6 +2195,29 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setOrders((prev) =>
       prev.map((o) => (o.id === target.orderId ? { ...o, status: 'paid' } : o))
     );
+    const paidOrder = orders.find((o) => o.id === target.orderId);
+    if (paidOrder && paidOrder.status !== 'paid' && paidOrder.status !== 'confirmed' && paidOrder.status !== 'shipping' && paidOrder.status !== 'delivered') {
+      setProducts((prev) =>
+        prev.map((p) => {
+          const orderedItems = paidOrder.items.filter((i) => i.productId === p.id);
+          if (orderedItems.length === 0) return p;
+          const totalQty = orderedItems.reduce((sum, i) => sum + i.quantity, 0);
+          const nextSizeStock = p.sizeStock ? { ...p.sizeStock } : undefined;
+          if (nextSizeStock) {
+            for (const i of orderedItems) {
+              if (i.size && nextSizeStock[i.size] !== undefined) {
+                nextSizeStock[i.size] = Math.max(0, nextSizeStock[i.size] - i.quantity);
+              }
+            }
+          }
+          return {
+            ...p,
+            stock: Math.max(0, p.stock - totalQty),
+            sizeStock: nextSizeStock,
+          };
+        })
+      );
+    }
     showToast(`تم تأكيد وصول المبلغ وتحديث الطلب ${target.orderNumber} إلى مدفوع`, 'success');
   };
 

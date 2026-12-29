@@ -275,6 +275,9 @@ CREATE TABLE IF NOT EXISTS public.orders (
 ALTER TABLE public.orders
   ADD COLUMN IF NOT EXISTS channel text NOT NULL DEFAULT 'online';
 
+ALTER TABLE public.orders
+  ADD COLUMN IF NOT EXISTS stock_reserved boolean NOT NULL DEFAULT false;
+
 DROP TRIGGER IF EXISTS trg_orders_updated_at ON public.orders;
 CREATE TRIGGER trg_orders_updated_at
   BEFORE UPDATE ON public.orders
@@ -728,7 +731,7 @@ BEGIN
 END;
 $$;
 
--- إنشاء طلب مع Snapshot ثابت وحجز الكمية من المخزون
+-- إنشاء طلب مع Snapshot ثابت دون خصم أو حجز المخزون قبل تأكيد الدفع
 CREATE OR REPLACE FUNCTION public.create_order_with_snapshot(
   p_customer_name text,
   p_customer_phone text,
@@ -752,6 +755,7 @@ DECLARE
   v_img text;
   v_order public.orders;
   v_res public.reservations;
+  v_should_reserve boolean := (p_reservation_id IS NOT NULL);
 BEGIN
   IF v_uid IS NULL THEN
     RAISE EXCEPTION 'Authentication required';
@@ -773,11 +777,11 @@ BEGIN
   END IF;
 
   INSERT INTO public.orders (
-    user_id, reservation_id, customer_name, customer_phone, city, address, notes, total_amount, status
+    user_id, reservation_id, customer_name, customer_phone, city, address, notes, total_amount, status, stock_reserved
   )
   VALUES (
     v_uid, p_reservation_id, trim(p_customer_name), trim(p_customer_phone),
-    trim(p_city), trim(p_address), COALESCE(trim(p_notes), ''), 1, 'awaiting_transfer_proof'
+    trim(p_city), trim(p_address), COALESCE(trim(p_notes), ''), 1, 'awaiting_transfer_proof', v_should_reserve
   )
   RETURNING * INTO v_order;
 
@@ -821,9 +825,11 @@ BEGIN
       RAISE EXCEPTION 'Insufficient stock for %', v_variant.product_name;
     END IF;
 
-    UPDATE public.product_variants
-    SET reserved_quantity = reserved_quantity + v_qty
-    WHERE id = v_variant.variant_id;
+    IF v_should_reserve THEN
+      UPDATE public.product_variants
+      SET reserved_quantity = reserved_quantity + v_qty
+      WHERE id = v_variant.variant_id;
+    END IF;
 
     SELECT COALESCE(
       (SELECT public_url FROM public.product_images WHERE product_id = v_variant.product_id ORDER BY is_primary DESC, sort_order ASC LIMIT 1),
@@ -857,7 +863,7 @@ BEGIN
     'supervisor',
     'new_order',
     'طلب جديد مسجل في المتجر',
-    'تم إنشاء طلب جديد برقم ' || v_order.order_number || ' بقيمة ' || v_total::text || ' ل.س.',
+    'تم إنشاء طلب جديد برقم ' || v_order.order_number || ' بقيمة ' || v_total::text || ' ل.س (بانتظار تأكيد الدفع قبل خصم المخزون).',
     'order',
     v_order.id
   );
@@ -951,6 +957,7 @@ DECLARE
   v_proof public.transfer_proofs;
   v_order public.orders;
   v_item record;
+  v_variant record;
 BEGIN
   IF v_role IS NULL THEN
     RAISE EXCEPTION 'Staff permission required';
@@ -972,11 +979,35 @@ BEGIN
     FOR v_item IN SELECT variant_id, quantity, product_id, product_name_snapshot, color_name_snapshot, size_snapshot, unit_price_snapshot FROM public.order_items WHERE order_id = v_order.id
     LOOP
       IF v_item.variant_id IS NOT NULL THEN
-        UPDATE public.product_variants
-        SET
-          stock_quantity = GREATEST(0, stock_quantity - v_item.quantity),
-          reserved_quantity = GREATEST(0, reserved_quantity - v_item.quantity)
-        WHERE id = v_item.variant_id;
+        SELECT id, stock_quantity, reserved_quantity
+        INTO v_variant
+        FROM public.product_variants
+        WHERE id = v_item.variant_id
+        FOR UPDATE;
+
+        IF NOT FOUND THEN
+          RAISE EXCEPTION 'تعذر العثور على نسخة المخزون للمنتج %', COALESCE(v_item.product_name_snapshot, '');
+        END IF;
+
+        IF v_order.stock_reserved THEN
+          IF v_variant.stock_quantity < v_item.quantity THEN
+            RAISE EXCEPTION 'المخزون غير كافٍ لتأكيد الطلب للمنتج %', COALESCE(v_item.product_name_snapshot, '');
+          END IF;
+
+          UPDATE public.product_variants
+          SET
+            stock_quantity = GREATEST(0, stock_quantity - v_item.quantity),
+            reserved_quantity = GREATEST(0, reserved_quantity - v_item.quantity)
+          WHERE id = v_item.variant_id;
+        ELSE
+          IF (v_variant.stock_quantity - v_variant.reserved_quantity) < v_item.quantity THEN
+            RAISE EXCEPTION 'المخزون المتاح غير كافٍ لتأكيد الدفع للمنتج % (ربما تم بيعه أو حجزه)', COALESCE(v_item.product_name_snapshot, '');
+          END IF;
+
+          UPDATE public.product_variants
+          SET stock_quantity = stock_quantity - v_item.quantity
+          WHERE id = v_item.variant_id;
+        END IF;
 
         INSERT INTO public.inventory_movements (
           product_id, variant_id, actor_user_id, movement_type, quantity_delta,
@@ -1007,7 +1038,7 @@ BEGIN
       END IF;
     END LOOP;
 
-    UPDATE public.orders SET status = 'payment_confirmed' WHERE id = v_order.id;
+    UPDATE public.orders SET status = 'payment_confirmed', stock_reserved = false WHERE id = v_order.id;
 
     INSERT INTO public.notifications (recipient_user_id, type, title, body, reference_type, reference_id)
     VALUES (
@@ -1074,6 +1105,8 @@ DECLARE
   v_order public.orders;
   v_old_status public.order_status_enum;
   v_item record;
+  v_variant record;
+  v_next_stock_reserved boolean;
 BEGIN
   IF v_role IS NULL THEN
     RAISE EXCEPTION 'Staff permission required';
@@ -1085,17 +1118,21 @@ BEGIN
   END IF;
 
   v_old_status := v_order.status;
+  v_next_stock_reserved := v_order.stock_reserved;
 
   IF p_new_status = 'cancelled' AND v_old_status <> 'cancelled' THEN
     IF v_old_status IN ('awaiting_transfer_proof', 'transfer_under_review', 'payment_rejected') THEN
-      FOR v_item IN SELECT variant_id, quantity FROM public.order_items WHERE order_id = v_order.id
-      LOOP
-        IF v_item.variant_id IS NOT NULL THEN
-          UPDATE public.product_variants
-          SET reserved_quantity = GREATEST(0, reserved_quantity - v_item.quantity)
-          WHERE id = v_item.variant_id;
-        END IF;
-      END LOOP;
+      IF v_order.stock_reserved THEN
+        FOR v_item IN SELECT variant_id, quantity FROM public.order_items WHERE order_id = v_order.id
+        LOOP
+          IF v_item.variant_id IS NOT NULL THEN
+            UPDATE public.product_variants
+            SET reserved_quantity = GREATEST(0, reserved_quantity - v_item.quantity)
+            WHERE id = v_item.variant_id;
+          END IF;
+        END LOOP;
+        v_next_stock_reserved := false;
+      END IF;
     ELSIF v_old_status IN ('payment_confirmed', 'preparing', 'ready_for_pickup', 'completed') THEN
       FOR v_item IN
         SELECT variant_id, quantity, product_id, product_name_snapshot, color_name_snapshot, size_snapshot, unit_price_snapshot
@@ -1121,10 +1158,77 @@ BEGIN
         END IF;
       END LOOP;
     END IF;
+  ELSIF v_old_status IN ('awaiting_transfer_proof', 'transfer_under_review', 'payment_rejected', 'cancelled')
+    AND p_new_status IN ('payment_confirmed', 'preparing', 'ready_for_pickup', 'completed') THEN
+    FOR v_item IN
+      SELECT variant_id, quantity, product_id, product_name_snapshot, color_name_snapshot, size_snapshot, unit_price_snapshot
+      FROM public.order_items
+      WHERE order_id = v_order.id
+    LOOP
+      IF v_item.variant_id IS NOT NULL THEN
+        SELECT id, stock_quantity, reserved_quantity
+        INTO v_variant
+        FROM public.product_variants
+        WHERE id = v_item.variant_id
+        FOR UPDATE;
+
+        IF NOT FOUND THEN
+          RAISE EXCEPTION 'تعذر العثور على نسخة المخزون للمنتج %', COALESCE(v_item.product_name_snapshot, '');
+        END IF;
+
+        IF v_order.stock_reserved THEN
+          IF v_variant.stock_quantity < v_item.quantity THEN
+            RAISE EXCEPTION 'المخزون غير كافٍ لتأكيد الطلب للمنتج %', COALESCE(v_item.product_name_snapshot, '');
+          END IF;
+
+          UPDATE public.product_variants
+          SET
+            stock_quantity = GREATEST(0, stock_quantity - v_item.quantity),
+            reserved_quantity = GREATEST(0, reserved_quantity - v_item.quantity)
+          WHERE id = v_item.variant_id;
+        ELSE
+          IF (v_variant.stock_quantity - v_variant.reserved_quantity) < v_item.quantity THEN
+            RAISE EXCEPTION 'المخزون المتاح غير كافٍ لتأكيد الدفع للمنتج %', COALESCE(v_item.product_name_snapshot, '');
+          END IF;
+
+          UPDATE public.product_variants
+          SET stock_quantity = stock_quantity - v_item.quantity
+          WHERE id = v_item.variant_id;
+        END IF;
+
+        INSERT INTO public.inventory_movements (
+          product_id, variant_id, actor_user_id, movement_type, quantity_delta,
+          unit_price_syp, product_name_snapshot, variant_label_snapshot, note
+        )
+        VALUES (
+          v_item.product_id, v_item.variant_id, v_uid, 'online_order_confirmed',
+          -v_item.quantity, COALESCE(v_item.unit_price_snapshot, 0),
+          COALESCE(v_item.product_name_snapshot, ''),
+          trim(COALESCE(v_item.color_name_snapshot, '') || COALESCE(' · ' || v_item.size_snapshot, '')),
+          'طلب إلكتروني مؤكد رقم ' || v_order.order_number
+        );
+
+        IF EXISTS (
+          SELECT 1 FROM public.product_variants
+          WHERE id = v_item.variant_id AND (stock_quantity - reserved_quantity) <= 2
+        ) THEN
+          INSERT INTO public.notifications (target_staff_role, type, title, body, reference_type, reference_id)
+          VALUES (
+            'supervisor',
+            'low_stock',
+            'تنبيه انخفاض المخزون',
+            'انخفض المخزون المتاح للمنتج "' || COALESCE(v_item.product_name_snapshot, '') || '" (' || COALESCE(v_item.color_name_snapshot, '') || COALESCE(' · نمرة ' || v_item.size_snapshot, '') || ') إلى قطعتين أو أقل.',
+            'product',
+            v_item.product_id
+          );
+        END IF;
+      END IF;
+    END LOOP;
+    v_next_stock_reserved := false;
   END IF;
 
   UPDATE public.orders
-  SET status = p_new_status
+  SET status = p_new_status, stock_reserved = v_next_stock_reserved
   WHERE id = p_order_id
   RETURNING * INTO v_order;
 
@@ -2537,14 +2641,16 @@ BEGIN
   END IF;
 
   IF v_order.status IN ('awaiting_transfer_proof', 'transfer_under_review', 'payment_rejected') THEN
-    FOR v_item IN SELECT variant_id, quantity FROM public.order_items WHERE order_id = v_order.id
-    LOOP
-      IF v_item.variant_id IS NOT NULL THEN
-        UPDATE public.product_variants
-        SET reserved_quantity = GREATEST(0, reserved_quantity - v_item.quantity)
-        WHERE id = v_item.variant_id;
-      END IF;
-    END LOOP;
+    IF v_order.stock_reserved THEN
+      FOR v_item IN SELECT variant_id, quantity FROM public.order_items WHERE order_id = v_order.id
+      LOOP
+        IF v_item.variant_id IS NOT NULL THEN
+          UPDATE public.product_variants
+          SET reserved_quantity = GREATEST(0, reserved_quantity - v_item.quantity)
+          WHERE id = v_item.variant_id;
+        END IF;
+      END LOOP;
+    END IF;
   ELSIF p_restore_stock AND v_order.status IN ('payment_confirmed', 'preparing', 'ready_for_pickup', 'completed') THEN
     FOR v_item IN
       SELECT variant_id, quantity, product_id, product_name_snapshot, color_name_snapshot, size_snapshot, unit_price_snapshot
@@ -3476,4 +3582,106 @@ BEGIN
   END LOOP;
 END $$;
 
+-- (18) اشتراكات إشعارات الهاتف (Web Push Subscriptions — معزولة لكل مستخدم)
+CREATE TABLE IF NOT EXISTS public.push_subscriptions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  endpoint text NOT NULL UNIQUE,
+  p256dh text NOT NULL,
+  auth text NOT NULL,
+  user_agent text NOT NULL DEFAULT '',
+  device_label text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT push_subscriptions_endpoint_https CHECK (endpoint ~ '^https://'),
+  CONSTRAINT push_subscriptions_endpoint_len CHECK (char_length(endpoint) BETWEEN 20 AND 2048),
+  CONSTRAINT push_subscriptions_keys_len CHECK (
+    char_length(p256dh) BETWEEN 16 AND 512
+    AND char_length(auth) BETWEEN 8 AND 256
+  )
+);
+
+CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user_id
+  ON public.push_subscriptions (user_id);
+
+DROP TRIGGER IF EXISTS trg_push_subscriptions_updated_at ON public.push_subscriptions;
+CREATE TRIGGER trg_push_subscriptions_updated_at
+  BEFORE UPDATE ON public.push_subscriptions
+  FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+ALTER TABLE public.push_subscriptions ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "push_subscriptions_select_own" ON public.push_subscriptions;
+CREATE POLICY "push_subscriptions_select_own" ON public.push_subscriptions
+  FOR SELECT USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "push_subscriptions_insert_own" ON public.push_subscriptions;
+CREATE POLICY "push_subscriptions_insert_own" ON public.push_subscriptions
+  FOR INSERT WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "push_subscriptions_update_own" ON public.push_subscriptions;
+CREATE POLICY "push_subscriptions_update_own" ON public.push_subscriptions
+  FOR UPDATE USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "push_subscriptions_delete_own" ON public.push_subscriptions;
+CREATE POLICY "push_subscriptions_delete_own" ON public.push_subscriptions
+  FOR DELETE USING (auth.uid() = user_id);
+
+CREATE OR REPLACE FUNCTION public.upsert_my_push_subscription(
+  p_endpoint text,
+  p_p256dh text,
+  p_auth text,
+  p_user_agent text DEFAULT '',
+  p_device_label text DEFAULT ''
+)
+RETURNS uuid
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_endpoint text := btrim(coalesce(p_endpoint, ''));
+  v_p256dh text := btrim(coalesce(p_p256dh, ''));
+  v_auth text := btrim(coalesce(p_auth, ''));
+  v_ua text := left(coalesce(p_user_agent, ''), 300);
+  v_label text := left(coalesce(p_device_label, ''), 80);
+  v_id uuid;
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'يجب تسجيل الدخول لتفعيل إشعارات الهاتف';
+  END IF;
+
+  IF v_endpoint !~ '^https://' OR char_length(v_endpoint) < 20 OR char_length(v_endpoint) > 2048 THEN
+    RAISE EXCEPTION 'رابط اشتراك الإشعارات غير صالح';
+  END IF;
+
+  IF char_length(v_p256dh) < 16 OR char_length(v_p256dh) > 512 OR char_length(v_auth) < 8 OR char_length(v_auth) > 256 THEN
+    RAISE EXCEPTION 'مفاتيح تشفير الإشعارات غير صالحة';
+  END IF;
+
+  INSERT INTO public.push_subscriptions (
+    user_id, endpoint, p256dh, auth, user_agent, device_label, updated_at
+  )
+  VALUES (
+    v_uid, v_endpoint, v_p256dh, v_auth, v_ua, v_label, now()
+  )
+  ON CONFLICT (endpoint) DO UPDATE SET
+    user_id = v_uid,
+    p256dh = EXCLUDED.p256dh,
+    auth = EXCLUDED.auth,
+    user_agent = EXCLUDED.user_agent,
+    device_label = EXCLUDED.device_label,
+    updated_at = now()
+  RETURNING id INTO v_id;
+
+  RETURN v_id;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.upsert_my_push_subscription(text, text, text, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.upsert_my_push_subscription(text, text, text, text, text) TO authenticated;
+
 NOTIFY pgrst, 'reload schema';
+

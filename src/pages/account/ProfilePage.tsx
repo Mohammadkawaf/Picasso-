@@ -18,6 +18,7 @@ import { useStore } from '../../context/StoreContext';
 import { isSyntheticAuthEmail } from '../../config/storeConfig';
 import { getNotificationTargetRoute } from '../../components/common/NotificationCenter';
 import { PWAInstallButton } from '../../components/common/PWAInstallButton';
+import { PushNotificationControl } from '../../components/common/PushNotificationControl';
 
 const SHOE_SIZES = ['36', '37', '38', '39', '40', '41'];
 
@@ -34,7 +35,6 @@ export const ProfilePage: React.FC = () => {
     markAllCustomerNotificationsRead,
     deleteCustomerNotification,
     clearReadCustomerNotifications,
-    requestBrowserNotifications,
     updateProfile,
     logoutSession,
   } = useStore();
@@ -390,13 +390,6 @@ export const ProfilePage: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => void requestBrowserNotifications()}
-              className="text-[11px] font-semibold text-[#D4AF37] hover:underline"
-            >
-              تفعيل تنبيهات الجهاز
-            </button>
             {unreadNotifCount > 0 && (
               <button
                 type="button"
@@ -419,6 +412,8 @@ export const ProfilePage: React.FC = () => {
             )}
           </div>
         </div>
+
+        <PushNotificationControl audience="customer" />
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#0D0D10] border border-white/[0.06]">

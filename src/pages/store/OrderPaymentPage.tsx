@@ -270,6 +270,9 @@ export const OrderPaymentPage: React.FC = () => {
             <p>
               سيبقى طلبك بانتظار تأكيد عملية الدفع من إدارة المتجر، وبعد تأكيد التحويل ستصلك رسالة واتساب تتضمن تفاصيل طلبك وإمكانية استلامه من متجرنا.
             </p>
+            <p className="text-xs text-[#D4AF37]/90">
+              ملاحظة: لا يتم خصم الكمية من المخزون إلا بعد تأكيد عملية الدفع من الإدارة.
+            </p>
           </div>
           <div className="pt-2 border-t border-white/[0.06] flex items-center gap-2 text-xs text-[#D4AF37]">
             <MapPin className="w-4 h-4 shrink-0" />

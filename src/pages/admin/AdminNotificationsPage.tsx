@@ -20,6 +20,7 @@ import {
   getNotificationTargetRoute,
 } from '../../components/common/NotificationCenter';
 import { ConfirmDeleteModal } from '../../components/common/ConfirmDeleteModal';
+import { PushNotificationControl } from '../../components/common/PushNotificationControl';
 
 type NotificationFilter = 'all' | 'unread' | 'orders' | 'transfers' | 'reservations' | 'stock';
 
@@ -36,7 +37,6 @@ export const AdminNotificationsPage: React.FC = () => {
     clearAllNotifications,
     notificationSoundEnabled,
     toggleNotificationSound,
-    requestBrowserNotifications,
   } = useStore();
 
   const [filter, setFilter] = useState<NotificationFilter>('all');
@@ -152,14 +152,6 @@ export const AdminNotificationsPage: React.FC = () => {
             <span>{notificationSoundEnabled ? 'صوت التنبيه مفعل' : 'صوت التنبيه مكتوم'}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => void requestBrowserNotifications()}
-            className="min-h-[40px] px-3.5 rounded-xl bg-[#121216] border border-white/10 text-xs font-medium text-[#D4AF37] hover:border-[#D4AF37]/40 transition-colors"
-          >
-            تفعيل تنبيهات الجهاز
-          </button>
-
           {unreadCount > 0 && (
             <button
               type="button"
@@ -194,6 +186,8 @@ export const AdminNotificationsPage: React.FC = () => {
           )}
         </div>
       </div>
+
+      <PushNotificationControl audience="staff" />
 
       {/* Filters & Search Bar */}
       <div className="bg-[#121216] border border-white/[0.08] rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
