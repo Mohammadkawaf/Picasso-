@@ -103,9 +103,24 @@ export const OrdersPage: React.FC = () => {
                 </div>
 
                 <div className="pt-3 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-3 text-xs">
-                  <span className="text-[#B5B0A6]">
-                    العنوان: {order.city} — {order.address}
-                  </span>
+                  <div className="space-y-0.5 text-[#B5B0A6]">
+                    <p>
+                      <span className="text-[#D4AF37] font-semibold">
+                        {order.deliveryMethod === 'home_delivery' ? 'توصيل للمنزل' : 'استلام من المتجر'}
+                      </span>
+                      {order.deliveryMethod === 'home_delivery' && (
+                        <>
+                          {' '}· أجرة التوصيل:{' '}
+                          <span className={Number(order.deliveryFeeSyp || 0) > 0 ? 'text-[#FAF8F5] tabular-nums' : 'text-emerald-300'}>
+                            {Number(order.deliveryFeeSyp || 0) > 0
+                              ? formatSYP(Number(order.deliveryFeeSyp))
+                              : 'مجاني'}
+                          </span>
+                        </>
+                      )}
+                    </p>
+                    <p>العنوان: {order.city} — {order.address}</p>
+                  </div>
                   <div className="flex flex-wrap items-center gap-3">
                     <div className="flex items-center gap-2">
                       <span className="text-[#B5B0A6]">الإجمالي:</span>

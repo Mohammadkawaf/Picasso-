@@ -33,6 +33,7 @@ import { AdminCustomersPage } from './pages/admin/AdminCustomersPage';
 import { AdminStaffPage } from './pages/admin/AdminStaffPage';
 import { AdminTransfersPage } from './pages/admin/AdminTransfersPage';
 import { AdminPaymentSettingsPage } from './pages/admin/AdminPaymentSettingsPage';
+import { AdminDeliverySettingsPage } from './pages/admin/AdminDeliverySettingsPage';
 import { AdminAuditLogsPage } from './pages/admin/AdminAuditLogsPage';
 import { AdminPosPage } from './pages/admin/AdminPosPage';
 import { AdminPosSalesPage } from './pages/admin/AdminPosSalesPage';
@@ -233,6 +234,7 @@ export default function App() {
             <Route path="reservations" element={<AdminReservationsPage />} />
             <Route path="customers" element={<AdminCustomersPage />} />
             <Route path="payment-settings" element={<AdminPaymentSettingsPage />} />
+            <Route path="delivery-settings" element={<AdminDeliverySettingsPage />} />
             <Route path="staff" element={<AdminStaffPage />} />
             <Route path="audit-logs" element={<AdminAuditLogsPage />} />
           </Route>

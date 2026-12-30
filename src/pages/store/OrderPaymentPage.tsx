@@ -158,6 +158,8 @@ export const OrderPaymentPage: React.FC = () => {
     order.status === 'pending' || order.status === 'payment_rejected';
 
   const pickupAddress = storeSettings.officialPickupAddress;
+  const isHomeDelivery = order.deliveryMethod === 'home_delivery';
+  const deliveryFee = Math.max(0, Number(order.deliveryFeeSyp ?? 0));
 
   const currentStageIndex =
     order.status === 'cancelled'
@@ -174,7 +176,7 @@ export const OrderPaymentPage: React.FC = () => {
     { key: 'registered', label: 'تم التسجيل' },
     { key: 'review', label: 'مراجعة التحويل' },
     { key: 'paid', label: 'تأكيد الدفع' },
-    { key: 'ready', label: 'التجهيز والاستلام' },
+    { key: 'ready', label: isHomeDelivery ? 'التجهيز والتوصيل' : 'التجهيز والاستلام' },
   ];
 
   return (
@@ -268,15 +270,28 @@ export const OrderPaymentPage: React.FC = () => {
               .
             </p>
             <p>
-              سيبقى طلبك بانتظار تأكيد عملية الدفع من إدارة المتجر، وبعد تأكيد التحويل ستصلك رسالة واتساب تتضمن تفاصيل طلبك وإمكانية استلامه من متجرنا.
+              {isHomeDelivery
+                ? 'سيبقى طلبكِ بانتظار تأكيد عملية الدفع من إدارة المتجر، وبعد تأكيد التحويل ستصلكِ رسالة واتساب بتفاصيل طلبكِ وتنسيق التوصيل إلى عنوانكِ.'
+                : 'سيبقى طلبك بانتظار تأكيد عملية الدفع من إدارة المتجر، وبعد تأكيد التحويل ستصلك رسالة واتساب تتضمن تفاصيل طلبك وإمكانية استلامه من متجرنا.'}
             </p>
             <p className="text-xs text-[#D4AF37]/90">
-              ملاحظة: لا يتم خصم الكمية من المخزون إلا بعد تأكيد عملية الدفع من الإدارة.
+              ملاحظة: لا يتم خصم الكمية من المخزون أو بدء {isHomeDelivery ? 'التوصيل' : 'التجهيز'} إلا بعد تأكيد عملية الدفع من الإدارة.
             </p>
           </div>
           <div className="pt-2 border-t border-white/[0.06] flex items-center gap-2 text-xs text-[#D4AF37]">
-            <MapPin className="w-4 h-4 shrink-0" />
-            <span>عنوان متجرنا: {pickupAddress}</span>
+            {isHomeDelivery ? (
+              <>
+                <Truck className="w-4 h-4 shrink-0" />
+                <span>
+                  توصيل للمنزل: {order.city} — {order.address} ({deliveryFee > 0 ? formatSYP(deliveryFee) : 'مجاني'})
+                </span>
+              </>
+            ) : (
+              <>
+                <MapPin className="w-4 h-4 shrink-0" />
+                <span>عنوان متجرنا: {pickupAddress}</span>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -339,8 +354,17 @@ export const OrderPaymentPage: React.FC = () => {
           )}
 
           <p className="text-xs text-[#B5B0A6]">
-            بعد تأكيد التحويل من إدارة المتجر ستصلكِ رسالة واتساب بتفاصيل الطلب وإمكانية الاستلام من{' '}
-            <span className="text-[#D4AF37]">{pickupAddress}</span>.
+            {isHomeDelivery ? (
+              <>
+                بعد تأكيد التحويل من إدارة المتجر ستصلكِ رسالة واتساب بتفاصيل الطلب وتنسيق التوصيل إلى{' '}
+                <span className="text-[#D4AF37]">{order.city} — {order.address}</span>.
+              </>
+            ) : (
+              <>
+                بعد تأكيد التحويل من إدارة المتجر ستصلكِ رسالة واتساب بتفاصيل الطلب وإمكانية الاستلام من{' '}
+                <span className="text-[#D4AF37]">{pickupAddress}</span>.
+              </>
+            )}
           </p>
         </div>
       )}
@@ -360,7 +384,16 @@ export const OrderPaymentPage: React.FC = () => {
             <span className="text-[#D4AF37] font-bold tabular-nums">
               {formatSYP(order.totalAmount)}
             </span>
-            . عنوان الاستلام الرسمي: <strong className="text-[#FAF8F5]">{pickupAddress}</strong>.
+            .{' '}
+            {isHomeDelivery ? (
+              <>
+                عنوان التوصيل: <strong className="text-[#FAF8F5]">{order.city} — {order.address}</strong>.
+              </>
+            ) : (
+              <>
+                عنوان الاستلام الرسمي: <strong className="text-[#FAF8F5]">{pickupAddress}</strong>.
+              </>
+            )}
           </p>
         </div>
       )}
@@ -376,7 +409,15 @@ export const OrderPaymentPage: React.FC = () => {
             </div>
           </div>
           <p className="text-sm text-[#B5B0A6] leading-relaxed">
-            طلبكِ مؤكد وجاهز للتسليم في <strong className="text-[#FAF8F5]">{pickupAddress}</strong>.
+            {isHomeDelivery ? (
+              <>
+                طلبكِ مؤكد وجاري تجهيزه للتوصيل إلى <strong className="text-[#FAF8F5]">{order.city} — {order.address}</strong>.
+              </>
+            ) : (
+              <>
+                طلبكِ مؤكد وجاهز للتسليم في <strong className="text-[#FAF8F5]">{pickupAddress}</strong>.
+              </>
+            )}
           </p>
         </div>
       )}
@@ -387,12 +428,22 @@ export const OrderPaymentPage: React.FC = () => {
           <div className="flex items-center gap-3">
             <Truck className="w-8 h-8 text-sky-300 shrink-0" />
             <div>
-              <h2 className="text-lg font-bold text-[#FAF8F5]">الطلب قيد التسليم / جاهز للاستلام</h2>
+              <h2 className="text-lg font-bold text-[#FAF8F5]">
+                {isHomeDelivery ? 'الطلب قيد التوصيل إلى عنوانكِ' : 'الطلب قيد التسليم / جاهز للاستلام'}
+              </h2>
               <p className="text-xs text-sky-300 mt-0.5">حالة الطلب: قيد التوصيل</p>
             </div>
           </div>
           <p className="text-sm text-[#B5B0A6] leading-relaxed">
-            عنوان الاستلام المعتمد: <strong className="text-[#FAF8F5]">{pickupAddress}</strong>.
+            {isHomeDelivery ? (
+              <>
+                عنوان التوصيل المعتمد: <strong className="text-[#FAF8F5]">{order.city} — {order.address}</strong>.
+              </>
+            ) : (
+              <>
+                عنوان الاستلام المعتمد: <strong className="text-[#FAF8F5]">{pickupAddress}</strong>.
+              </>
+            )}
           </p>
         </div>
       )}
@@ -478,7 +529,7 @@ export const OrderPaymentPage: React.FC = () => {
         </div>
 
         <div className="pt-3 border-t border-white/[0.06] grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-[#B5B0A6]">
-          <div>
+          <div className="space-y-1">
             <p>
               العميلة: <span className="text-[#FAF8F5] font-medium">{order.customerName}</span>
             </p>
@@ -488,11 +539,28 @@ export const OrderPaymentPage: React.FC = () => {
                 {order.customerPhone}
               </span>
             </p>
+            <p>
+              طريقة الاستلام:{' '}
+              <span className="text-[#D4AF37] font-semibold">
+                {isHomeDelivery ? `توصيل للمنزل (${order.city})` : 'استلام من المتجر'}
+              </span>
+            </p>
           </div>
           <div className="sm:text-left space-y-1">
             <p>
-              موقع الاستلام: <span className="text-[#FAF8F5]">{order.address || pickupAddress}</span>
+              {isHomeDelivery ? 'عنوان التوصيل: ' : 'موقع الاستلام: '}
+              <span className="text-[#FAF8F5]">
+                {isHomeDelivery ? `${order.city} — ${order.address}` : order.address || pickupAddress}
+              </span>
             </p>
+            {isHomeDelivery && (
+              <p>
+                أجرة التوصيل:{' '}
+                <span className={`font-semibold tabular-nums ${deliveryFee > 0 ? 'text-[#D4AF37]' : 'text-emerald-300'}`}>
+                  {deliveryFee > 0 ? formatSYP(deliveryFee) : 'مجاني'}
+                </span>
+              </p>
+            )}
             <p>
               الإجمالي المطلوب:{' '}
               <span className="text-sm font-bold text-[#D4AF37] tabular-nums">

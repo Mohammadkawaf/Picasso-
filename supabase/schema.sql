@@ -278,6 +278,12 @@ ALTER TABLE public.orders
 ALTER TABLE public.orders
   ADD COLUMN IF NOT EXISTS stock_reserved boolean NOT NULL DEFAULT false;
 
+ALTER TABLE public.orders
+  ADD COLUMN IF NOT EXISTS delivery_method text NOT NULL DEFAULT 'pickup';
+
+ALTER TABLE public.orders
+  ADD COLUMN IF NOT EXISTS delivery_fee_syp bigint NOT NULL DEFAULT 0;
+
 DROP TRIGGER IF EXISTS trg_orders_updated_at ON public.orders;
 CREATE TRIGGER trg_orders_updated_at
   BEFORE UPDATE ON public.orders
@@ -354,6 +360,27 @@ ALTER TABLE public.store_settings
   ADD COLUMN IF NOT EXISTS store_latitude double precision;
 ALTER TABLE public.store_settings
   ADD COLUMN IF NOT EXISTS store_longitude double precision;
+ALTER TABLE public.store_settings
+  ADD COLUMN IF NOT EXISTS delivery_config jsonb NOT NULL DEFAULT $json${
+    "enabled": true,
+    "generalNote": "لا يتم تجهيز طلب الشراء أو التوصيل إلا بعد تأكيد عملية الدفع عبر شام كاش.",
+    "governorates": [
+      { "name": "حلب", "enabled": true, "feeSyp": 0, "note": "توصيل مجاني داخل حلب" },
+      { "name": "دمشق", "enabled": false, "feeSyp": 0, "note": "" },
+      { "name": "ريف دمشق", "enabled": false, "feeSyp": 0, "note": "" },
+      { "name": "حمص", "enabled": false, "feeSyp": 0, "note": "" },
+      { "name": "حماة", "enabled": false, "feeSyp": 0, "note": "" },
+      { "name": "اللاذقية", "enabled": false, "feeSyp": 0, "note": "" },
+      { "name": "طرطوس", "enabled": false, "feeSyp": 0, "note": "" },
+      { "name": "إدلب", "enabled": false, "feeSyp": 0, "note": "" },
+      { "name": "درعا", "enabled": false, "feeSyp": 0, "note": "" },
+      { "name": "السويداء", "enabled": false, "feeSyp": 0, "note": "" },
+      { "name": "دير الزور", "enabled": false, "feeSyp": 0, "note": "" },
+      { "name": "الحسكة", "enabled": false, "feeSyp": 0, "note": "" },
+      { "name": "الرقة", "enabled": false, "feeSyp": 0, "note": "" },
+      { "name": "القنيطرة", "enabled": false, "feeSyp": 0, "note": "" }
+    ]
+  }$json$::jsonb;
 
 INSERT INTO public.store_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 
@@ -731,7 +758,8 @@ BEGIN
 END;
 $$;
 
--- إنشاء طلب مع Snapshot ثابت دون خصم أو حجز المخزون قبل تأكيد الدفع
+-- إنشاء طلب مع Snapshot ثابت والتحقق من التوصيل/الأجرة من السيرفر دون خصم المخزون قبل تأكيد الدفع
+DROP FUNCTION IF EXISTS public.create_order_with_snapshot(text, text, text, text, text, jsonb, uuid);
 CREATE OR REPLACE FUNCTION public.create_order_with_snapshot(
   p_customer_name text,
   p_customer_phone text,
@@ -739,7 +767,8 @@ CREATE OR REPLACE FUNCTION public.create_order_with_snapshot(
   p_address text,
   p_notes text,
   p_items jsonb,
-  p_reservation_id uuid DEFAULT NULL
+  p_reservation_id uuid DEFAULT NULL,
+  p_delivery_method text DEFAULT 'pickup'
 )
 RETURNS public.orders
 LANGUAGE plpgsql
@@ -751,18 +780,55 @@ DECLARE
   v_item jsonb;
   v_variant record;
   v_qty integer;
+  v_items_total bigint := 0;
+  v_delivery_fee bigint := 0;
   v_total bigint := 0;
   v_img text;
   v_order public.orders;
   v_res public.reservations;
   v_should_reserve boolean := (p_reservation_id IS NOT NULL);
+  v_delivery_method text := CASE
+    WHEN p_reservation_id IS NOT NULL THEN 'pickup'
+    WHEN trim(COALESCE(p_delivery_method, 'pickup')) = 'home_delivery' THEN 'home_delivery'
+    ELSE 'pickup'
+  END;
+  v_delivery_config jsonb;
+  v_gov_entry jsonb;
+  v_delivery_label text;
 BEGIN
   IF v_uid IS NULL THEN
     RAISE EXCEPTION 'Authentication required';
   END IF;
 
+  IF p_delivery_method IS NOT NULL AND trim(p_delivery_method) NOT IN ('pickup', 'home_delivery') THEN
+    RAISE EXCEPTION 'طريقة الاستلام غير صالحة';
+  END IF;
+
+  IF v_delivery_method = 'home_delivery' THEN
+    SELECT delivery_config INTO v_delivery_config FROM public.store_settings WHERE id = 1;
+
+    IF v_delivery_config IS NULL OR COALESCE((v_delivery_config->>'enabled')::boolean, false) = false THEN
+      RAISE EXCEPTION 'خدمة التوصيل للمنزل غير متاحة حالياً';
+    END IF;
+
+    IF char_length(trim(COALESCE(p_address, ''))) < 5 THEN
+      RAISE EXCEPTION 'يرجى إدخال عنوان التوصيل التفصيلي (الحي والشارع ورقم البناء)';
+    END IF;
+
+    SELECT elem INTO v_gov_entry
+    FROM jsonb_array_elements(COALESCE(v_delivery_config->'governorates', '[]'::jsonb)) AS elem
+    WHERE trim(COALESCE(elem->>'name', '')) = trim(COALESCE(p_city, ''))
+    LIMIT 1;
+
+    IF v_gov_entry IS NULL OR COALESCE((v_gov_entry->>'enabled')::boolean, false) = false THEN
+      RAISE EXCEPTION 'التوصيل إلى محافظة % غير متاح حالياً', COALESCE(NULLIF(trim(p_city), ''), 'المختارة');
+    END IF;
+
+    v_delivery_fee := GREATEST(0, COALESCE(round((v_gov_entry->>'feeSyp')::numeric)::bigint, 0));
+  END IF;
+
   INSERT INTO public.profiles (id, full_name, email, phone, city, address)
-  VALUES (v_uid, COALESCE(NULLIF(trim(p_customer_name), ''), 'عميلة بيكاسو'), '', COALESCE(trim(p_customer_phone), ''), COALESCE(trim(p_city), 'حلب'), COALESCE(trim(p_address), ''))
+  VALUES (v_uid, COALESCE(NULLIF(trim(p_customer_name), ''), 'عميلة بيكاسو'), '', COALESCE(trim(p_customer_phone), ''), COALESCE(NULLIF(trim(p_city), ''), 'حلب'), COALESCE(trim(p_address), ''))
   ON CONFLICT (id) DO NOTHING;
 
   IF p_items IS NULL OR jsonb_array_length(p_items) = 0 THEN
@@ -777,11 +843,14 @@ BEGIN
   END IF;
 
   INSERT INTO public.orders (
-    user_id, reservation_id, customer_name, customer_phone, city, address, notes, total_amount, status, stock_reserved
+    user_id, reservation_id, customer_name, customer_phone, city, address, notes,
+    total_amount, status, stock_reserved, delivery_method, delivery_fee_syp
   )
   VALUES (
     v_uid, p_reservation_id, trim(p_customer_name), trim(p_customer_phone),
-    trim(p_city), trim(p_address), COALESCE(trim(p_notes), ''), 1, 'awaiting_transfer_proof', v_should_reserve
+    COALESCE(NULLIF(trim(p_city), ''), 'حلب'), trim(COALESCE(p_address, '')),
+    COALESCE(trim(p_notes), ''), 1, 'awaiting_transfer_proof', v_should_reserve,
+    v_delivery_method, v_delivery_fee
   )
   RETURNING * INTO v_order;
 
@@ -849,21 +918,34 @@ BEGIN
       v_img, v_variant.unit_price, v_qty
     );
 
-    v_total := v_total + (v_variant.unit_price * v_qty);
+    v_items_total := v_items_total + (v_variant.unit_price * v_qty);
   END LOOP;
 
-  UPDATE public.orders SET total_amount = v_total WHERE id = v_order.id RETURNING * INTO v_order;
+  v_total := v_items_total + v_delivery_fee;
+
+  UPDATE public.orders
+  SET total_amount = v_total, delivery_fee_syp = v_delivery_fee
+  WHERE id = v_order.id
+  RETURNING * INTO v_order;
 
   IF p_reservation_id IS NOT NULL THEN
     UPDATE public.reservations SET status = 'completed', released_at = now() WHERE id = p_reservation_id;
   END IF;
+
+  v_delivery_label := CASE
+    WHEN v_delivery_method = 'home_delivery' AND v_delivery_fee > 0
+      THEN 'توصيل للمنزل (' || trim(p_city) || ' — أجرة التوصيل: ' || v_delivery_fee::text || ' ل.س)'
+    WHEN v_delivery_method = 'home_delivery'
+      THEN 'توصيل للمنزل (' || trim(p_city) || ' — مجاني)'
+    ELSE 'استلام من المتجر'
+  END;
 
   INSERT INTO public.notifications (target_staff_role, type, title, body, reference_type, reference_id)
   VALUES (
     'supervisor',
     'new_order',
     'طلب جديد مسجل في المتجر',
-    'تم إنشاء طلب جديد برقم ' || v_order.order_number || ' بقيمة ' || v_total::text || ' ل.س (بانتظار تأكيد الدفع قبل خصم المخزون).',
+    'تم إنشاء طلب جديد برقم ' || v_order.order_number || ' بقيمة ' || v_total::text || ' ل.س — ' || v_delivery_label || ' (بانتظار تأكيد الدفع قبل خصم المخزون).',
     'order',
     v_order.id
   );
@@ -1239,14 +1321,19 @@ BEGIN
       'order_status_' || p_new_status::text,
       CASE p_new_status
         WHEN 'preparing' THEN 'تم تأكيد طلبكِ'
-        WHEN 'ready_for_pickup' THEN 'طلبكِ جاهز للاستلام الآن'
+        WHEN 'ready_for_pickup' THEN
+          CASE WHEN v_order.delivery_method = 'home_delivery' THEN 'طلبكِ قيد التوصيل الآن' ELSE 'طلبكِ جاهز للاستلام الآن' END
         WHEN 'completed' THEN 'تم تسليم طلبكِ بنجاح'
         WHEN 'cancelled' THEN 'تم إلغاء الطلب'
         ELSE 'تحديث حالة الطلب'
       END,
       CASE p_new_status
         WHEN 'preparing' THEN 'الطلب رقم ' || v_order.order_number || ' مؤكد وجاري تجهيزه لكِ في PICASSO.'
-        WHEN 'ready_for_pickup' THEN 'الطلب رقم ' || v_order.order_number || ' جاهز للاستلام الآن من متجر PICASSO.'
+        WHEN 'ready_for_pickup' THEN
+          CASE WHEN v_order.delivery_method = 'home_delivery'
+            THEN 'الطلب رقم ' || v_order.order_number || ' جاهز وقيد التوصيل إلى عنوانكِ في ' || v_order.city || '.'
+            ELSE 'الطلب رقم ' || v_order.order_number || ' جاهز للاستلام الآن من متجر PICASSO.'
+          END
         WHEN 'completed' THEN 'شكراً لتسوقكِ من PICASSO! تم تسليم الطلب رقم ' || v_order.order_number || '.'
         WHEN 'cancelled' THEN 'تم إلغاء الطلب رقم ' || v_order.order_number || ' من قِبل الإدارة.'
         ELSE 'تم تحديث حالة الطلب رقم ' || v_order.order_number || '.'

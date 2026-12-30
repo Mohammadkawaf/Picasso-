@@ -101,6 +101,21 @@ export const OrderReceiptModal: React.FC<OrderReceiptModalProps> = ({
               </span>
               <span className="font-bold text-[#141416]">{STATUS_AR[order.status]}</span>
             </div>
+            {order.channel !== 'in_store' && (
+              <div className="col-span-2 pt-1 border-t border-neutral-200 space-y-0.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-neutral-500">طريقة الاستلام:</span>
+                  <span className="font-bold text-[#141416]">
+                    {order.deliveryMethod === 'home_delivery' ? 'توصيل للمنزل / شحن' : 'استلام من المتجر'}
+                  </span>
+                </div>
+                {order.deliveryMethod === 'home_delivery' && (
+                  <p className="text-[11px] text-neutral-700">
+                    عنوان التوصيل: {order.city} — {order.address}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="overflow-x-auto">
@@ -131,6 +146,17 @@ export const OrderReceiptModal: React.FC<OrderReceiptModalProps> = ({
             </table>
           </div>
 
+          {order.deliveryMethod === 'home_delivery' && (
+            <div className="flex items-center justify-between text-xs text-neutral-700 border-t border-neutral-200 pt-2.5">
+              <span>أجرة التوصيل ({order.city})</span>
+              <span className="font-semibold tabular-nums">
+                {Number(order.deliveryFeeSyp || 0) > 0
+                  ? formatSYP(Number(order.deliveryFeeSyp))
+                  : 'مجاني'}
+              </span>
+            </div>
+          )}
+
           <div className="border-t-2 border-neutral-900 pt-3 flex items-center justify-between">
             <span className="font-bold text-base">الإجمالي المستحق</span>
             <span className="font-bold text-lg text-[#b38f24] tabular-nums">
@@ -139,7 +165,9 @@ export const OrderReceiptModal: React.FC<OrderReceiptModalProps> = ({
           </div>
 
           <div className="text-center text-[11px] text-neutral-500 pt-2 border-t border-neutral-200">
-            شكراً لاختياركِ {storeName} — يرجى إبراز رقم الطلب عند الاستلام من المتجر.
+            {order.deliveryMethod === 'home_delivery'
+              ? `شكراً لاختياركِ ${storeName} — يتم التوصيل إلى العنوان المذكور بعد تأكيد عملية الدفع.`
+              : `شكراً لاختياركِ ${storeName} — يرجى إبراز رقم الطلب عند الاستلام من المتجر.`}
           </div>
         </div>
       </div>

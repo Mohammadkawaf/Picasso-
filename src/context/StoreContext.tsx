@@ -8,6 +8,8 @@ import {
   CartItem,
   Category,
   CustomerSummary,
+  DeliveryConfig,
+  DeliveryMethod,
   InventoryMovement,
   InventoryMovementType,
   Order,
@@ -38,9 +40,11 @@ import {
   canSubmitTransferProof,
   computeReservationExpiry,
   getColorAvailableStock,
+  getGovernorateDeliveryConfig,
   isEmailIdentifier,
   isProductVariantAvailable,
   isShamCashConfigured,
+  normalizeDeliveryConfig,
 } from '../config/storeConfig';
 import { isSupabaseEnabled, supabase } from '../lib/supabase';
 import { getUniqueAdditionalCategoryIds } from '../utils/productCategories';
@@ -125,6 +129,7 @@ import {
   updateShamCashSettingsInDb,
   updateStaffRoleInDb,
   updateStockAlertStatusInDb,
+  updateDeliveryConfigInDb,
   updateStoreSettingsInDb,
   updateVariantStockInDb,
 } from '../services/supabaseStore';
@@ -199,6 +204,7 @@ interface StoreContextValue {
     address: string;
     notes?: string;
     items: CartItem[];
+    deliveryMethod?: DeliveryMethod;
   }) => Promise<Order | null>;
   createOrderFromReservation: (reservationId: string) => Promise<Order | null>;
   createReservationRequest: (payload: {
@@ -313,6 +319,7 @@ interface StoreContextValue {
   updateShamCashSettings: (settings: ShamCashSettings) => Promise<void> | void;
   storeSettings: StoreSettings;
   updateStoreSettings: (settings: StoreSettings) => Promise<void> | void;
+  updateDeliveryConfig: (config: DeliveryConfig) => Promise<boolean>;
   transferProofs: TransferProof[];
   submitTransferProof: (payload: {
     orderId: string;
@@ -1130,6 +1137,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     address: string;
     notes?: string;
     items: CartItem[];
+    deliveryMethod?: DeliveryMethod;
   }): Promise<Order | null> => {
     if (isSupabaseEnabled) {
       try {
@@ -1144,13 +1152,33 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     }
 
-    const totalAmount = payload.items.reduce(
+    const itemsTotal = payload.items.reduce(
       (sum, item) => sum + item.product.price * item.quantity,
       0
     );
+    const method: DeliveryMethod =
+      payload.deliveryMethod === 'home_delivery' ? 'home_delivery' : 'pickup';
+    let deliveryFeeSyp = 0;
+    if (method === 'home_delivery') {
+      const cfg = normalizeDeliveryConfig(storeSettings.deliveryConfig);
+      if (!cfg.enabled) {
+        showToast('خدمة التوصيل للمنزل غير متاحة حالياً', 'error');
+        return null;
+      }
+      const gov = getGovernorateDeliveryConfig(cfg, payload.city);
+      if (!gov || !gov.enabled) {
+        showToast(`التوصيل إلى محافظة ${payload.city} غير متاح حالياً`, 'error');
+        return null;
+      }
+      deliveryFeeSyp = Math.max(0, Math.round(gov.feeSyp || 0));
+    }
+
+    const totalAmount = itemsTotal + deliveryFeeSyp;
     const newOrder: Order = {
       id: `ord-${Date.now()}`,
       orderNumber: `PIC-2026-${Math.floor(1050 + Math.random() * 8900)}`,
+      deliveryMethod: method,
+      deliveryFeeSyp,
       customerName: payload.customerName,
       customerPhone: payload.customerPhone,
       city: payload.city,
@@ -2115,6 +2143,32 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     showToast('تم حفظ بيانات المتجر الرسمية بنجاح', 'success');
   };
 
+  const updateDeliveryConfig = async (config: DeliveryConfig): Promise<boolean> => {
+    const normalized = normalizeDeliveryConfig(config);
+    if (isSupabaseEnabled && supabase) {
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const uid = sessionData.session?.user?.id;
+        if (!uid) throw new Error('يرجى تسجيل الدخول بحساب المدير العام');
+        const saved = await updateDeliveryConfigInDb(normalized, uid);
+        setStoreSettings((prev) => ({ ...prev, deliveryConfig: saved }));
+        showToast('تم حفظ إعدادات التوصيل والشحن بنجاح', 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'تعذر حفظ إعدادات التوصيل', 'error');
+        return false;
+      }
+    }
+
+    setStoreSettings((prev) => ({
+      ...prev,
+      deliveryConfig: normalized,
+      updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+    }));
+    showToast('تم حفظ إعدادات التوصيل والشحن بنجاح', 'success');
+    return true;
+  };
+
   const submitTransferProof = async (payload: {
     orderId: string;
     receiptImage?: string;
@@ -3063,6 +3117,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         updateShamCashSettings,
         storeSettings,
         updateStoreSettings,
+        updateDeliveryConfig,
         transferProofs,
         submitTransferProof,
         approveTransferProof,

@@ -89,6 +89,21 @@ export interface ShamCashSettings {
   updatedAt?: string;
 }
 
+export type DeliveryMethod = 'pickup' | 'home_delivery';
+
+export interface DeliveryGovernorateConfig {
+  name: string;
+  enabled: boolean;
+  feeSyp: number;
+  note?: string;
+}
+
+export interface DeliveryConfig {
+  enabled: boolean;
+  generalNote: string;
+  governorates: DeliveryGovernorateConfig[];
+}
+
 export interface StoreSettings {
   storeName: string;
   officialPickupAddress: string;
@@ -98,6 +113,7 @@ export interface StoreSettings {
   whatsappNumber: string;
   storeLatitude?: number | null;
   storeLongitude?: number | null;
+  deliveryConfig?: DeliveryConfig;
   updatedAt?: string;
 }
 
@@ -134,6 +150,8 @@ export interface Order {
   id: string;
   orderNumber: string;
   channel?: OrderChannel;
+  deliveryMethod?: DeliveryMethod;
+  deliveryFeeSyp?: number;
   customerName: string;
   customerPhone: string;
   city: string;

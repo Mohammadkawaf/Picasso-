@@ -8,6 +8,8 @@ import {
   CartItem,
   Category,
   CustomerSummary,
+  DeliveryConfig,
+  DeliveryMethod,
   InventoryMovement,
   InventoryMovementType,
   Order,
@@ -27,11 +29,13 @@ import {
   UserProfile,
 } from '../types';
 import {
+  DEFAULT_DELIVERY_CONFIG,
   DEFAULT_STORE_SETTINGS,
   EMPTY_SHAMCASH_SETTINGS,
   STORE_OFFICIAL_ADDRESS,
   buildSyntheticPhoneAuthEmail,
   isEmailIdentifier,
+  normalizeDeliveryConfig,
 } from '../config/storeConfig';
 
 // ---------------------------------------------------------------------
@@ -588,16 +592,32 @@ function mapStoreSettingsRow(data: Record<string, unknown>): StoreSettings {
       typeof latRaw === 'number' && Number.isFinite(latRaw) ? latRaw : null,
     storeLongitude:
       typeof lngRaw === 'number' && Number.isFinite(lngRaw) ? lngRaw : null,
+    deliveryConfig:
+      data.delivery_config !== undefined
+        ? normalizeDeliveryConfig(data.delivery_config)
+        : DEFAULT_DELIVERY_CONFIG,
     updatedAt: data.updated_at ? formatDbTimestamp(String(data.updated_at)) : undefined,
   };
 }
 
 export async function fetchStoreSettingsFromDb(): Promise<StoreSettings> {
   if (!supabase) return DEFAULT_STORE_SETTINGS;
+  const fullWithDeliverySelect =
+    'store_name, official_pickup_address, reservation_duration_hours, contact_phone, contact_email, whatsapp_number, store_latitude, store_longitude, delivery_config, updated_at';
   const fullSelect =
     'store_name, official_pickup_address, reservation_duration_hours, contact_phone, contact_email, whatsapp_number, store_latitude, store_longitude, updated_at';
   const baseSelect =
     'store_name, official_pickup_address, reservation_duration_hours, contact_phone, contact_email, whatsapp_number, updated_at';
+
+  const withDelivery = await supabase
+    .from('store_settings')
+    .select(fullWithDeliverySelect)
+    .eq('id', 1)
+    .maybeSingle();
+
+  if (!withDelivery.error && withDelivery.data) {
+    return mapStoreSettingsRow(withDelivery.data as Record<string, unknown>);
+  }
 
   const { data, error } = await supabase
     .from('store_settings')
@@ -609,7 +629,7 @@ export async function fetchStoreSettingsFromDb(): Promise<StoreSettings> {
     return mapStoreSettingsRow(data as Record<string, unknown>);
   }
 
-  // Fallback if SQL migration for store_latitude / store_longitude has not been applied yet
+  // Fallback if SQL migration for store_latitude / store_longitude / delivery_config has not been applied yet
   const fallback = await supabase
     .from('store_settings')
     .select(baseSelect)
@@ -625,6 +645,8 @@ export async function updateStoreSettingsInDb(
   userId: string
 ): Promise<StoreSettings> {
   if (!supabase) throw new Error('Supabase غير مهيأ');
+  const fullWithDeliverySelect =
+    'store_name, official_pickup_address, reservation_duration_hours, contact_phone, contact_email, whatsapp_number, store_latitude, store_longitude, delivery_config, updated_at';
   const fullSelect =
     'store_name, official_pickup_address, reservation_duration_hours, contact_phone, contact_email, whatsapp_number, store_latitude, store_longitude, updated_at';
 
@@ -644,7 +666,23 @@ export async function updateStoreSettingsInDb(
     typeof settings.storeLongitude === 'number' &&
     Number.isFinite(settings.storeLongitude);
 
-  const { data, error } = await supabase
+  const attempt = await supabase
+    .from('store_settings')
+    .update({
+      ...basePayload,
+      store_latitude: hasCoords ? settings.storeLatitude : null,
+      store_longitude: hasCoords ? settings.storeLongitude : null,
+    })
+    .eq('id', 1)
+    .select(fullWithDeliverySelect)
+    .single();
+
+  if (!attempt.error && attempt.data) {
+    return mapStoreSettingsRow(attempt.data as Record<string, unknown>);
+  }
+
+  // Retry without delivery_config in select if migration hasn't been run yet
+  const attemptNoDelivery = await supabase
     .from('store_settings')
     .update({
       ...basePayload,
@@ -655,11 +693,11 @@ export async function updateStoreSettingsInDb(
     .select(fullSelect)
     .single();
 
-  if (!error && data) {
-    return mapStoreSettingsRow(data as Record<string, unknown>);
+  if (!attemptNoDelivery.error && attemptNoDelivery.data) {
+    return mapStoreSettingsRow(attemptNoDelivery.data as Record<string, unknown>);
   }
 
-  const errMsg = error?.message || '';
+  const errMsg = attemptNoDelivery.error?.message || attempt.error?.message || '';
   if (errMsg.includes('store_latitude') || errMsg.includes('store_longitude')) {
     if (!hasCoords) {
       const retry = await supabase
@@ -682,15 +720,100 @@ export async function updateStoreSettingsInDb(
   throw new Error(errMsg || 'تعذر حفظ إعدادات المتجر');
 }
 
+export async function updateDeliveryConfigInDb(
+  config: DeliveryConfig,
+  userId: string
+): Promise<DeliveryConfig> {
+  if (!supabase) throw new Error('Supabase غير مهيأ');
+  const normalized = normalizeDeliveryConfig(config);
+
+  const { data, error } = await supabase
+    .from('store_settings')
+    .update({
+      delivery_config: normalized,
+      updated_by: userId,
+    })
+    .eq('id', 1)
+    .select('delivery_config')
+    .single();
+
+  if (error || !data) {
+    const msg = error?.message || '';
+    if (msg.includes('delivery_config')) {
+      throw new Error(
+        'يرجى تشغيل ملف التحديث 20261230_home_delivery.sql في Supabase SQL Editor أولاً لتفعيل إعدادات التوصيل.'
+      );
+    }
+    throw new Error(msg || 'تعذر حفظ إعدادات التوصيل');
+  }
+
+  return normalizeDeliveryConfig((data as Record<string, unknown>).delivery_config);
+}
+
 // ---------------------------------------------------------------------
 // Orders, Transfer Proofs & Reservations
 // ---------------------------------------------------------------------
 
+function mapOrderRow(row: Record<string, unknown>): Order {
+  const items = (row.order_items as Array<Record<string, unknown>>) || [];
+  const rawMethod = String(row.delivery_method || 'pickup');
+  const deliveryMethod: DeliveryMethod =
+    rawMethod === 'home_delivery' ? 'home_delivery' : 'pickup';
+  const rawFee = Number(row.delivery_fee_syp ?? 0);
+  return {
+    id: String(row.id),
+    orderNumber: String(row.order_number),
+    channel: (row.channel as OrderChannel) || 'online',
+    deliveryMethod,
+    deliveryFeeSyp: Number.isFinite(rawFee) && rawFee > 0 ? Math.round(rawFee) : 0,
+    customerName: String(row.customer_name),
+    customerPhone: String(row.customer_phone),
+    city: String(row.city),
+    address: String(row.address),
+    notes: row.notes ? String(row.notes) : undefined,
+    totalAmount: Number(row.total_amount),
+    status: DB_TO_UI_ORDER_STATUS[String(row.status)] || 'pending',
+    createdAt: formatDbTimestamp(String(row.created_at)),
+    createdAtIso: row.created_at ? String(row.created_at) : undefined,
+    items: items.map((it) => ({
+      productId: String(it.product_id || ''),
+      productName: String(it.product_name_snapshot),
+      colorName: String(it.color_name_snapshot),
+      size: it.size_snapshot ? String(it.size_snapshot) : undefined,
+      quantity: Number(it.quantity),
+      unitPrice: Number(it.unit_price_snapshot),
+      image: String(it.image_url_snapshot || ''),
+    })),
+  };
+}
+
 export async function fetchOrdersFromDb(): Promise<Order[]> {
   if (!supabase) return [];
-  const { data, error } = await supabase
-    .from('orders')
-    .select(`
+  const fullSelect = `
+      id,
+      order_number,
+      channel,
+      delivery_method,
+      delivery_fee_syp,
+      customer_name,
+      customer_phone,
+      city,
+      address,
+      notes,
+      total_amount,
+      status,
+      created_at,
+      order_items (
+        product_id,
+        product_name_snapshot,
+        color_name_snapshot,
+        size_snapshot,
+        quantity,
+        unit_price_snapshot,
+        image_url_snapshot
+      )
+    `;
+  const baseSelect = `
       id,
       order_number,
       channel,
@@ -711,36 +834,25 @@ export async function fetchOrdersFromDb(): Promise<Order[]> {
         unit_price_snapshot,
         image_url_snapshot
       )
-    `)
+    `;
+
+  const { data, error } = await supabase
+    .from('orders')
+    .select(fullSelect)
     .order('created_at', { ascending: false });
 
-  if (error || !data) return [];
-  return data.map((row: Record<string, unknown>) => {
-    const items = (row.order_items as Array<Record<string, unknown>>) || [];
-    return {
-      id: String(row.id),
-      orderNumber: String(row.order_number),
-      channel: ((row.channel as OrderChannel) || 'online'),
-      customerName: String(row.customer_name),
-      customerPhone: String(row.customer_phone),
-      city: String(row.city),
-      address: String(row.address),
-      notes: row.notes ? String(row.notes) : undefined,
-      totalAmount: Number(row.total_amount),
-      status: DB_TO_UI_ORDER_STATUS[String(row.status)] || 'pending',
-      createdAt: formatDbTimestamp(String(row.created_at)),
-      createdAtIso: row.created_at ? String(row.created_at) : undefined,
-      items: items.map((it) => ({
-        productId: String(it.product_id || ''),
-        productName: String(it.product_name_snapshot),
-        colorName: String(it.color_name_snapshot),
-        size: it.size_snapshot ? String(it.size_snapshot) : undefined,
-        quantity: Number(it.quantity),
-        unitPrice: Number(it.unit_price_snapshot),
-        image: String(it.image_url_snapshot || ''),
-      })),
-    };
-  });
+  if (!error && data) {
+    return data.map((row) => mapOrderRow(row as Record<string, unknown>));
+  }
+
+  // Fallback if SQL migration for delivery_method / delivery_fee_syp has not been applied yet
+  const fallback = await supabase
+    .from('orders')
+    .select(baseSelect)
+    .order('created_at', { ascending: false });
+
+  if (fallback.error || !fallback.data) return [];
+  return fallback.data.map((row) => mapOrderRow(row as Record<string, unknown>));
 }
 
 export async function createOrderInDb(payload: {
@@ -751,6 +863,7 @@ export async function createOrderInDb(payload: {
   notes?: string;
   items: CartItem[];
   reservationId?: string;
+  deliveryMethod?: DeliveryMethod;
 }): Promise<Order> {
   if (!supabase) throw new Error('Supabase غير مهيأ');
   await ensureSupabaseSession();
@@ -763,7 +876,10 @@ export async function createOrderInDb(payload: {
     return { variant_id: variant.id, quantity: item.quantity };
   });
 
-  const { data, error } = await supabase.rpc('create_order_with_snapshot', {
+  const requestedMethod: DeliveryMethod =
+    payload.reservationId ? 'pickup' : payload.deliveryMethod === 'home_delivery' ? 'home_delivery' : 'pickup';
+
+  let { data, error } = await supabase.rpc('create_order_with_snapshot', {
     p_customer_name: payload.customerName,
     p_customer_phone: payload.customerPhone,
     p_city: payload.city,
@@ -771,24 +887,58 @@ export async function createOrderInDb(payload: {
     p_notes: payload.notes || '',
     p_items: rpcItems,
     p_reservation_id: payload.reservationId || null,
+    p_delivery_method: requestedMethod,
   });
+
+  // Fallback ONLY for store pickup orders if SQL migration 20261230_home_delivery.sql hasn't run yet
+  if (
+    error &&
+    requestedMethod === 'pickup' &&
+    (error.message?.includes('p_delivery_method') || error.message?.includes('schema cache'))
+  ) {
+    const retry = await supabase.rpc('create_order_with_snapshot', {
+      p_customer_name: payload.customerName,
+      p_customer_phone: payload.customerPhone,
+      p_city: payload.city,
+      p_address: payload.address,
+      p_notes: payload.notes || '',
+      p_items: rpcItems,
+      p_reservation_id: payload.reservationId || null,
+    });
+    data = retry.data;
+    error = retry.error;
+  } else if (
+    error &&
+    requestedMethod === 'home_delivery' &&
+    (error.message?.includes('p_delivery_method') || error.message?.includes('schema cache'))
+  ) {
+    throw new Error(
+      'خدمة التوصيل للمنزل تتطلب تشغيل ملف التحديث 20261230_home_delivery.sql في Supabase أولاً.'
+    );
+  }
 
   if (error || !data) {
     throw new Error(error?.message || 'تعذر تسجيل الطلب');
   }
 
+  const row = data as Record<string, unknown>;
+  const rawMethod = String(row.delivery_method || requestedMethod);
+  const rawFee = Number(row.delivery_fee_syp ?? 0);
+
   return {
-    id: data.id,
-    orderNumber: data.order_number,
-    customerName: data.customer_name,
-    customerPhone: data.customer_phone,
-    city: data.city,
-    address: data.address,
-    notes: data.notes || undefined,
-    totalAmount: Number(data.total_amount),
-    status: DB_TO_UI_ORDER_STATUS[data.status] || 'pending',
-    createdAt: formatDbTimestamp(data.created_at),
-    createdAtIso: data.created_at ? String(data.created_at) : undefined,
+    id: String(row.id),
+    orderNumber: String(row.order_number),
+    deliveryMethod: rawMethod === 'home_delivery' ? 'home_delivery' : 'pickup',
+    deliveryFeeSyp: Number.isFinite(rawFee) && rawFee > 0 ? Math.round(rawFee) : 0,
+    customerName: String(row.customer_name),
+    customerPhone: String(row.customer_phone),
+    city: String(row.city),
+    address: String(row.address),
+    notes: row.notes ? String(row.notes) : undefined,
+    totalAmount: Number(row.total_amount),
+    status: DB_TO_UI_ORDER_STATUS[String(row.status)] || 'pending',
+    createdAt: formatDbTimestamp(String(row.created_at)),
+    createdAtIso: row.created_at ? String(row.created_at) : undefined,
     items: payload.items.map((i) => ({
       productId: i.product.id,
       productName: i.product.name,

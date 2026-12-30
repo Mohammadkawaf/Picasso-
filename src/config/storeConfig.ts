@@ -1,9 +1,110 @@
-import { Order, Product, ShamCashSettings, StoreSettings } from '../types';
+import {
+  DeliveryConfig,
+  DeliveryGovernorateConfig,
+  Order,
+  Product,
+  ShamCashSettings,
+  StoreSettings,
+} from '../types';
 import { formatSYP } from '../utils/currency';
 
 export const STORE_OFFICIAL_ADDRESS = 'حلب – سيف الدولة – جانب ملبوسات النملات';
 
 export const RESERVATION_DURATION_HOURS = 24;
+
+export const SYRIAN_GOVERNORATES: string[] = [
+  'حلب',
+  'دمشق',
+  'ريف دمشق',
+  'حمص',
+  'حماة',
+  'اللاذقية',
+  'طرطوس',
+  'إدلب',
+  'درعا',
+  'السويداء',
+  'دير الزور',
+  'الحسكة',
+  'الرقة',
+  'القنيطرة',
+];
+
+export const DEFAULT_DELIVERY_CONFIG: DeliveryConfig = {
+  enabled: true,
+  generalNote: 'لا يتم تجهيز طلب الشراء أو التوصيل إلا بعد تأكيد عملية الدفع عبر شام كاش.',
+  governorates: SYRIAN_GOVERNORATES.map((name) =>
+    name === 'حلب'
+      ? { name, enabled: true, feeSyp: 0, note: 'توصيل مجاني داخل حلب' }
+      : { name, enabled: false, feeSyp: 0, note: '' }
+  ),
+};
+
+export function normalizeDeliveryConfig(raw: unknown): DeliveryConfig {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      enabled: DEFAULT_DELIVERY_CONFIG.enabled,
+      generalNote: DEFAULT_DELIVERY_CONFIG.generalNote,
+      governorates: DEFAULT_DELIVERY_CONFIG.governorates.map((g) => ({ ...g })),
+    };
+  }
+
+  const obj = raw as Record<string, unknown>;
+  const rawList = Array.isArray(obj.governorates) ? obj.governorates : [];
+  const byName = new Map<string, DeliveryGovernorateConfig>();
+
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const entry = item as Record<string, unknown>;
+    const name = String(entry.name || '').trim();
+    if (!name) continue;
+    const parsedFee = Math.round(Number(entry.feeSyp ?? 0));
+    byName.set(name, {
+      name,
+      enabled: Boolean(entry.enabled),
+      feeSyp: Number.isFinite(parsedFee) && parsedFee > 0 ? parsedFee : 0,
+      note: typeof entry.note === 'string' ? entry.note.trim() : '',
+    });
+  }
+
+  const merged: DeliveryGovernorateConfig[] = SYRIAN_GOVERNORATES.map((name) => {
+    const existing = byName.get(name);
+    if (existing) return existing;
+    return name === 'حلب'
+      ? { name, enabled: true, feeSyp: 0, note: 'توصيل مجاني داخل حلب' }
+      : { name, enabled: false, feeSyp: 0, note: '' };
+  });
+
+  // Keep any extra custom regions added by manager
+  for (const [name, entry] of byName.entries()) {
+    if (!SYRIAN_GOVERNORATES.includes(name)) {
+      merged.push(entry);
+    }
+  }
+
+  return {
+    enabled: typeof obj.enabled === 'boolean' ? obj.enabled : true,
+    generalNote:
+      typeof obj.generalNote === 'string'
+        ? obj.generalNote
+        : DEFAULT_DELIVERY_CONFIG.generalNote,
+    governorates: merged,
+  };
+}
+
+export function getGovernorateDeliveryConfig(
+  config: DeliveryConfig | undefined,
+  city: string
+): DeliveryGovernorateConfig | undefined {
+  const normalized = normalizeDeliveryConfig(config);
+  const trimmed = city.trim();
+  return normalized.governorates.find((g) => g.name.trim() === trimmed);
+}
+
+export function getDeliveryMethodLabel(order: Pick<Order, 'channel' | 'deliveryMethod'>): string {
+  if (order.channel === 'in_store') return 'مبيع مباشر بالمحل';
+  if (order.deliveryMethod === 'home_delivery') return 'توصيل للمنزل / شحن';
+  return 'استلام من المتجر';
+}
 
 export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   storeName: 'PICASSO – بيكاسو',
@@ -14,6 +115,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   whatsappNumber: '',
   storeLatitude: null,
   storeLongitude: null,
+  deliveryConfig: DEFAULT_DELIVERY_CONFIG,
 };
 
 export const EMPTY_SHAMCASH_SETTINGS: ShamCashSettings = {
@@ -186,19 +288,38 @@ export function formatWhatsAppPaymentConfirmationText(
     })
     .join('\n');
 
+  const isHomeDelivery = order.deliveryMethod === 'home_delivery';
+  const fee = Math.max(0, Number(order.deliveryFeeSyp ?? 0));
+  const deliveryLine = isHomeDelivery
+    ? `• *طريقة الاستلام:* توصيل للمنزل / شحن (${order.city})`
+    : `• *طريقة الاستلام:* استلام من المتجر`;
+  const addressLine = isHomeDelivery
+    ? `• *عنوان التوصيل:* ${order.city} — ${order.address}`
+    : `• *عنوان الاستلام الرسمي:* ${pickupAddress}`;
+  const feeLine = isHomeDelivery
+    ? `• *أجرة التوصيل:* ${fee > 0 ? formatSYP(fee) : 'مجاني'}`
+    : null;
+  const closingLine = isHomeDelivery
+    ? 'سيتم تجهيز طلبكِ وتنسيق التوصيل إلى عنوانكِ المذكور أعلاه 💛'
+    : 'بانتظار تشريفكِ لاستلام طلبكِ في متجر PICASSO 💛';
+
   return [
     '✨ *PICASSO – بيكاسو للأحذية والحقائب النسائية* ✨',
     '────────────────────',
     `عزيزتي *${order.customerName}*، تم تأكيد استلام دفعتكِ بنجاح ✅`,
     '',
     `• *رقم الطلب المرجعي:* ${order.orderNumber}`,
+    deliveryLine,
     '• *تفاصيل الطلب:*',
     itemsText,
+    feeLine,
     `• *المبلغ المدفوع:* ${formatSYP(order.totalAmount)}`,
-    `• *عنوان الاستلام الرسمي:* ${pickupAddress}`,
+    addressLine,
     '',
-    'بانتظار تشريفكِ لاستلام طلبكِ في متجر PICASSO 💛',
-  ].join('\n');
+    closingLine,
+  ]
+    .filter((line) => line !== null)
+    .join('\n');
 }
 
 export function buildWhatsAppPaymentConfirmationUrl(

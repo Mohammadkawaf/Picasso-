@@ -21,6 +21,7 @@ import {
   Bell,
   History,
   Store,
+  Truck,
 } from 'lucide-react';
 import { AdminRole } from '../../types';
 import { PicassoLogo } from '../../components/common/PicassoLogo';
@@ -39,6 +40,7 @@ const NAV_ITEMS = [
   { to: '/admin/reservations', label: 'إدارة الحجوزات', icon: CalendarClock, end: false, managerOnly: false },
   { to: '/admin/customers', label: 'إدارة العملاء', icon: Users, end: false, managerOnly: false },
   { to: '/admin/payment-settings', label: 'إعدادات المتجر وشام كاش', icon: Wallet, end: false, managerOnly: true },
+  { to: '/admin/delivery-settings', label: 'إعدادات التوصيل والشحن', icon: Truck, end: false, managerOnly: true },
   { to: '/admin/staff', label: 'إدارة المشرفين', icon: Shield, end: false, managerOnly: true },
   { to: '/admin/audit-logs', label: 'سجل الرقابة', icon: History, end: false, managerOnly: true },
 ];

@@ -19,6 +19,7 @@ import { ConfirmDeleteModal } from '../../components/common/ConfirmDeleteModal';
 import {
   buildWhatsAppPaymentConfirmationUrl,
   formatWhatsAppPaymentConfirmationText,
+  getDeliveryMethodLabel,
 } from '../../config/storeConfig';
 
 const STATUS_OPTIONS: { value: OrderStatus; label: string }[] = [
@@ -50,6 +51,7 @@ export const AdminOrdersPage: React.FC = () => {
     showToast,
   } = useStore();
   const [filterStatus, setFilterStatus] = useState<'all' | OrderStatus>('all');
+  const [filterDelivery, setFilterDelivery] = useState<'all' | 'pickup' | 'home_delivery'>('all');
   const [whatsAppOrder, setWhatsAppOrder] = useState<Order | null>(null);
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
   const [copiedWa, setCopiedWa] = useState(false);
@@ -68,8 +70,12 @@ export const AdminOrdersPage: React.FC = () => {
   const [deletingOrder, setDeletingOrder] = useState<Order | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
 
-  const filtered =
-    filterStatus === 'all' ? orders : orders.filter((o) => o.status === filterStatus);
+  const filtered = orders.filter((o) => {
+    const matchStatus = filterStatus === 'all' || o.status === filterStatus;
+    const method = o.deliveryMethod === 'home_delivery' ? 'home_delivery' : 'pickup';
+    const matchDelivery = filterDelivery === 'all' || method === filterDelivery;
+    return matchStatus && matchDelivery;
+  });
 
   const openEditModal = (ord: Order) => {
     if (!isManager) return;
@@ -159,6 +165,8 @@ export const AdminOrdersPage: React.FC = () => {
       'التاريخ',
       'العميلة',
       'الهاتف',
+      'طريقة الاستلام',
+      'أجرة التوصيل (SYP)',
       'المحافظة',
       'العنوان',
       'الإجمالي (SYP)',
@@ -178,6 +186,8 @@ export const AdminOrdersPage: React.FC = () => {
         escapeCsv(ord.createdAt),
         escapeCsv(ord.customerName),
         escapeCsv(ord.customerPhone),
+        escapeCsv(getDeliveryMethodLabel(ord)),
+        escapeCsv(Number(ord.deliveryFeeSyp ?? 0)),
         escapeCsv(ord.city),
         escapeCsv(ord.address),
         escapeCsv(ord.totalAmount),
@@ -247,6 +257,27 @@ export const AdminOrdersPage: React.FC = () => {
             </button>
           ))}
         </div>
+
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          {[
+            { value: 'all' as const, label: 'جميع طرق الاستلام' },
+            { value: 'pickup' as const, label: 'استلام من المتجر' },
+            { value: 'home_delivery' as const, label: 'توصيل للمنزل / شحن' },
+          ].map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              onClick={() => setFilterDelivery(opt.value)}
+              className={`min-h-[34px] px-3 rounded-lg text-[11px] font-medium whitespace-nowrap ${
+                filterDelivery === opt.value
+                  ? 'bg-[#D4AF37]/20 border border-[#D4AF37]/50 text-[#D4AF37] font-bold'
+                  : 'bg-[#121216] border border-white/10 text-[#9B958B]'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="bg-[#121216] border border-white/[0.08] rounded-2xl overflow-hidden">
@@ -278,7 +309,24 @@ export const AdminOrdersPage: React.FC = () => {
                     </p>
                   </td>
                   <td className="py-3.5 px-4 text-xs text-[#B5B0A6]">
-                    {ord.channel === 'in_store' ? 'مبيع مباشر بالمحل' : `${ord.city} — ${ord.address}`}
+                    {ord.channel === 'in_store' ? (
+                      <span>مبيع مباشر بالمحل</span>
+                    ) : (
+                      <div className="space-y-0.5">
+                        <span
+                          className={`block font-semibold ${
+                            ord.deliveryMethod === 'home_delivery' ? 'text-[#D4AF37]' : 'text-[#FAF8F5]'
+                          }`}
+                        >
+                          {ord.deliveryMethod === 'home_delivery'
+                            ? `توصيل للمنزل (${Number(ord.deliveryFeeSyp || 0) > 0 ? formatSYP(Number(ord.deliveryFeeSyp)) : 'مجاني'})`
+                            : 'استلام من المتجر'}
+                        </span>
+                        <span className="block text-[11px] text-[#9B958B]">
+                          {ord.city} — {ord.address}
+                        </span>
+                      </div>
+                    )}
                   </td>
                   <td className="py-3.5 px-4 text-xs font-bold text-[#D4AF37] tabular-nums whitespace-nowrap">
                     {formatSYP(ord.totalAmount)}
