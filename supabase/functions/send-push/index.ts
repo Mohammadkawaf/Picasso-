@@ -455,7 +455,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       ? {
           pubMatchesAppKey:
             vapidPublicKey ===
-            'BEtaUmm5RwYJWsueaduTag-RnfBaFskIvPbxFwsPE6dyT8PDu646NTboToOazzNb3-fE4TFc90jHWtqE-CuY9Dw',
+            'BPVpsMRaSx7Rei1-dxtnjF_ETU3JqS44Kir2qEF0GtOG2WThatcWxQSMwiTXowvpserT5217zMX6R910AVzmOoM',
           pubStrLen: vapidPublicKey.length,
           privStrLen: vapidPrivateKey.length,
           pubLen: keyCheck.pubBytes,

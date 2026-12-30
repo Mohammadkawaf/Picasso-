@@ -4,7 +4,7 @@ const env = (import.meta as ImportMeta & { env?: Record<string, string | undefin
 // Public VAPID key only (safe for browser — private key MUST remain strictly in Supabase Edge Function Secrets)
 const vapidPublicKey =
   env?.VITE_VAPID_PUBLIC_KEY?.trim() ||
-  'BEtaUmm5RwYJWsueaduTag-RnfBaFskIvPbxFwsPE6dyT8PDu646NTboToOazzNb3-fE4TFc90jHWtqE-CuY9Dw';
+  'BPVpsMRaSx7Rei1-dxtnjF_ETU3JqS44Kir2qEF0GtOG2WThatcWxQSMwiTXowvpserT5217zMX6R910AVzmOoM';
 
 export type PushStatusState =
   | 'unsupported'
