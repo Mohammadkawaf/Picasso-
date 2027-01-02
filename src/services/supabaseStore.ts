@@ -405,6 +405,28 @@ export async function fetchProductsFromDb(): Promise<Product[]> {
   });
 }
 
+export async function fetchBestSellerSalesFromDb(limit = 24): Promise<Record<string, number>> {
+  if (!supabase) return {};
+  const { data, error } = await supabase.rpc('get_best_seller_product_ids', {
+    p_limit: limit,
+  });
+
+  if (error || !Array.isArray(data)) {
+    return {};
+  }
+
+  const map: Record<string, number> = {};
+  for (const row of data as Array<{ product_id?: string; sold_quantity?: number | string }>) {
+    if (row?.product_id) {
+      const qty = Math.max(0, Math.round(Number(row.sold_quantity ?? 0)));
+      if (qty > 0) {
+        map[String(row.product_id)] = qty;
+      }
+    }
+  }
+  return map;
+}
+
 // ---------------------------------------------------------------------
 // Profile, Staff & Favorites
 // ---------------------------------------------------------------------
@@ -1283,6 +1305,24 @@ export async function updateProductInDb(product: Product): Promise<void> {
     product.categoryId,
     product.additionalCategoryIds
   );
+
+  // Persist manual best-seller toggle under products_staff_write RLS
+  await updateProductBestSellerInDb(product.id, Boolean(product.isBestSeller));
+}
+
+export async function updateProductBestSellerInDb(
+  productId: string,
+  isBestSeller: boolean
+): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase
+    .from('products')
+    .update({ is_best_seller: isBestSeller })
+    .eq('id', productId);
+
+  if (error) {
+    throw new Error(error.message);
+  }
 }
 
 export async function adjustProductStockInDb(productId: string, delta: number): Promise<void> {
@@ -1839,6 +1879,9 @@ export async function createProductMatrixInDb(input: ProductMatrixInput): Promis
       input.categoryId,
       input.additionalCategoryIds
     );
+  }
+  if (createdId && input.isBestSeller) {
+    await updateProductBestSellerInDb(createdId, true);
   }
 }
 

@@ -62,6 +62,7 @@ export const AdminProductsPage: React.FC = () => {
   const [oldPrice, setOldPrice] = useState('');
   const [material, setMaterial] = useState('');
   const [description, setDescription] = useState('');
+  const [isBestSeller, setIsBestSeller] = useState(false);
   const [previewImages, setPreviewImages] = useState<
     Array<{ url: string; colorIndex: number | null }>
   >([]);
@@ -83,6 +84,7 @@ export const AdminProductsPage: React.FC = () => {
   const [editOldPrice, setEditOldPrice] = useState('');
   const [editMaterial, setEditMaterial] = useState('');
   const [editDescription, setEditDescription] = useState('');
+  const [editIsBestSeller, setEditIsBestSeller] = useState(false);
   const [editImage, setEditImage] = useState('');
 
   // Edit Existing Sizes & Stock Matrix State
@@ -249,6 +251,7 @@ export const AdminProductsPage: React.FC = () => {
         imageColorIndices: finalImageColorIndices,
         colors: matrixColors,
         sizes: matrixHasSizes ? SHOE_SIZES : undefined,
+        isBestSeller,
         matrix: matrixEntries,
       });
 
@@ -258,6 +261,7 @@ export const AdminProductsPage: React.FC = () => {
         setOldPrice('');
         setMaterial('');
         setDescription('');
+        setIsBestSeller(false);
         setPreviewImages([]);
         setMatrixColors([{ name: 'أسود ملكي', hex: '#141416' }]);
         setMatrixQuantities({});
@@ -301,6 +305,7 @@ export const AdminProductsPage: React.FC = () => {
       setEditOldPrice(product.oldPrice ? String(product.oldPrice) : '');
       setEditMaterial(product.material || '');
       setEditDescription(product.description);
+      setEditIsBestSeller(Boolean(product.isBestSeller));
       setEditImage(product.images[0] || '');
       setExtraImageUrl('');
       setExtraImageColorId('');
@@ -468,6 +473,7 @@ export const AdminProductsPage: React.FC = () => {
       oldPrice: editOldPrice.trim() ? Number(editOldPrice) : undefined,
       material: editMaterial.trim() || undefined,
       description: editDescription.trim() || liveEditingProduct.description,
+      isBestSeller: editIsBestSeller,
       images: updatedImages,
     });
     closeEditPanel();
@@ -624,6 +630,30 @@ export const AdminProductsPage: React.FC = () => {
                 placeholder="تصميم أنيق ومريح للسهرات والمناسبات..."
                 className="w-full h-11 px-3.5 rounded-xl bg-[#19191F] border border-white/10 text-sm text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
               />
+            </div>
+
+            <div className="sm:col-span-2 lg:col-span-3 flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-[#0E0E12] border border-white/[0.06]">
+              <div>
+                <p className="text-xs font-medium text-[#FAF8F5]">
+                  إبراز في قسم «الأكثر مبيعاً» (يدوي)
+                </p>
+                <p className="text-[11px] text-[#B5B0A6] mt-0.5">
+                  تظهر المنتجات المحددة يدوياً في مقدمة القسم بجانب المنتجات الأكثر مبيعاً تلقائياً من الطلبات المؤكدة والمبيعات المباشرة.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={isBestSeller}
+                onClick={() => setIsBestSeller((prev) => !prev)}
+                className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
+                  isBestSeller
+                    ? 'bg-[#D4AF37]/20 border-[#D4AF37] text-[#D4AF37] font-bold'
+                    : 'bg-[#19191F] border-white/10 text-[#B5B0A6] hover:text-[#FAF8F5]'
+                }`}
+              >
+                {isBestSeller ? '✓ الأكثر مبيعاً' : 'تفعيل يدوياً'}
+              </button>
             </div>
           </div>
 
@@ -1027,6 +1057,30 @@ export const AdminProductsPage: React.FC = () => {
                   placeholder="مثال: جلد طبيعي فاخر"
                   className="w-full h-11 px-3.5 rounded-xl bg-[#19191F] border border-white/10 text-sm text-[#FAF8F5] focus:outline-none focus:border-[#D4AF37]"
                 />
+              </div>
+
+              <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-[#0E0E12] border border-white/[0.06]">
+                <div>
+                  <p className="text-xs font-medium text-[#FAF8F5]">
+                    إبراز في قسم «الأكثر مبيعاً» (يدوي)
+                  </p>
+                  <p className="text-[11px] text-[#B5B0A6] mt-0.5">
+                    يُدمج مع المنتجات الأكثر مبيعاً تلقائياً من المبيعات الفعلية.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={editIsBestSeller}
+                  onClick={() => setEditIsBestSeller((prev) => !prev)}
+                  className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
+                    editIsBestSeller
+                      ? 'bg-[#D4AF37]/20 border-[#D4AF37] text-[#D4AF37] font-bold'
+                      : 'bg-[#19191F] border-white/10 text-[#B5B0A6] hover:text-[#FAF8F5]'
+                  }`}
+                >
+                  {editIsBestSeller ? '✓ الأكثر مبيعاً' : 'تفعيل يدوياً'}
+                </button>
               </div>
             </div>
 

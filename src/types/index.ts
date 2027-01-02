@@ -213,6 +213,7 @@ export interface ProductMatrixInput {
   imageColorIndices?: Array<number | null>;
   colors: Array<{ name: string; hex: string }>;
   sizes?: string[];
+  isBestSeller?: boolean;
   matrix: Array<{ colorIndex: number; sizeLabel?: string; stockQuantity: number }>;
 }
 

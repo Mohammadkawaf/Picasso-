@@ -3,7 +3,11 @@ import { Link } from 'react-router-dom';
 import { ArrowLeft, Ruler } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { Product } from '../../types';
-import { isProductSizeAvailable } from '../../config/storeConfig';
+import {
+  getCombinedBestSellers,
+  isOfferProduct,
+  isProductSizeAvailable,
+} from '../../config/storeConfig';
 import { ProductCard } from '../../components/common/ProductCard';
 import { SafeImage } from '../../components/common/SafeImage';
 import { PWAInstallButton } from '../../components/common/PWAInstallButton';
@@ -54,7 +58,7 @@ const ProductSection: React.FC<ProductSectionProps> = ({
 };
 
 export const HomePage: React.FC = () => {
-  const { products, categories, user } = useStore();
+  const { products, categories, user, bestSellerSales } = useStore();
   const [activeCatGroup, setActiveCatGroup] = useState<'all' | 'shoes' | 'bags'>('all');
   const [selectedQuickSize, setSelectedQuickSize] = useState<string>(user?.preferredSize || '');
 
@@ -65,11 +69,20 @@ export const HomePage: React.FC = () => {
     );
   }, [products, selectedQuickSize]);
 
-  const newestProducts = products.filter((p) => p.isNew);
-  const bestSellers = products.filter((p) => p.isBestSeller);
+  const offerProducts = useMemo(
+    () => products.filter((p) => isOfferProduct(p, categories)),
+    [products, categories]
+  );
+  const newestProducts = useMemo(
+    () => products.filter((p) => p.isNew && !isOfferProduct(p, categories)),
+    [products, categories]
+  );
+  const bestSellers = useMemo(
+    () => getCombinedBestSellers(products, bestSellerSales),
+    [products, bestSellerSales]
+  );
   const bagProducts = products.filter((p) => p.group === 'bags');
   const shoeProducts = products.filter((p) => p.group === 'shoes');
-  const offerProducts = products.filter((p) => p.oldPrice && p.oldPrice > p.price);
 
   const displayedCategories =
     activeCatGroup === 'all'

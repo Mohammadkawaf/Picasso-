@@ -1,4 +1,5 @@
 import {
+  Category,
   DeliveryConfig,
   DeliveryGovernorateConfig,
   Order,
@@ -104,6 +105,58 @@ export function getDeliveryMethodLabel(order: Pick<Order, 'channel' | 'deliveryM
   if (order.channel === 'in_store') return 'مبيع مباشر بالمحل';
   if (order.deliveryMethod === 'home_delivery') return 'توصيل للمنزل / شحن';
   return 'استلام من المتجر';
+}
+
+const OFFER_CATEGORY_PATTERN = /(offer|offers|sale|discount|عروض|العروض|خصم|خصومات|تخفيض|تخفيضات)/i;
+
+/**
+ * Determines whether a product belongs to Offers & Discounts:
+ * either it has an active discount (oldPrice > price) or is assigned to an Offers category.
+ */
+export function isOfferProduct(product: Product, categories: Category[] = []): boolean {
+  if (product.oldPrice && product.oldPrice > product.price) {
+    return true;
+  }
+  if (
+    OFFER_CATEGORY_PATTERN.test(product.categorySlug || '') ||
+    OFFER_CATEGORY_PATTERN.test(product.categoryName || '')
+  ) {
+    return true;
+  }
+  if (product.additionalCategoryIds && product.additionalCategoryIds.length > 0 && categories.length > 0) {
+    const extraSet = new Set(product.additionalCategoryIds);
+    return categories.some(
+      (cat) =>
+        extraSet.has(cat.id) &&
+        (OFFER_CATEGORY_PATTERN.test(cat.slug || '') || OFFER_CATEGORY_PATTERN.test(cat.name || ''))
+    );
+  }
+  return false;
+}
+
+/**
+ * Combines manually flagged best sellers (shown first) with automatic top-selling
+ * products from confirmed online orders and in-store POS sales.
+ */
+export function getCombinedBestSellers(
+  products: Product[],
+  soldCounts: Record<string, number> = {}
+): Product[] {
+  const manual: Product[] = [];
+  const auto: Product[] = [];
+
+  for (const product of products) {
+    if (product.isBestSeller) {
+      manual.push(product);
+    } else if ((soldCounts[product.id] ?? 0) > 0) {
+      auto.push(product);
+    }
+  }
+
+  manual.sort((a, b) => (soldCounts[b.id] ?? 0) - (soldCounts[a.id] ?? 0));
+  auto.sort((a, b) => (soldCounts[b.id] ?? 0) - (soldCounts[a.id] ?? 0));
+
+  return [...manual, ...auto];
 }
 
 export const DEFAULT_STORE_SETTINGS: StoreSettings = {

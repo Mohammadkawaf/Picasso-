@@ -99,6 +99,7 @@ import {
   fetchFavoritesFromDb,
   fetchInventoryMovementsFromDb,
   fetchOrdersFromDb,
+  fetchBestSellerSalesFromDb,
   fetchProductsFromDb,
   fetchProfileFromDb,
   fetchReservationsFromDb,
@@ -146,6 +147,7 @@ interface StoreContextValue {
   canAccessAdmin: boolean;
   serverClockOffsetMs: number;
   products: Product[];
+  bestSellerSales: Record<string, number>;
   categories: Category[];
   allCategories: Category[];
   cart: CartItem[];
@@ -398,6 +400,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [products, setProducts] = useState<Product[]>(() =>
     isSupabaseEnabled ? [] : readStorage('picasso_products_v2', INITIAL_PRODUCTS)
   );
+  const [remoteBestSellerSales, setRemoteBestSellerSales] = useState<Record<string, number>>({});
   const [allCategories, setAllCategories] = useState<Category[]>(
     CATEGORIES.map((c, idx) => ({ ...c, sortOrder: idx, isActive: true }))
   );
@@ -605,12 +608,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ? await fetchCurrentStaffRoleFromDb(authUser.id)
         : null;
 
-      const [cats, prods, settings, stSettings, serverNowMs] = await Promise.all([
+      const [cats, prods, settings, stSettings, serverNowMs, bestSales] = await Promise.all([
         fetchCategoriesFromDb(Boolean(role)),
         fetchProductsFromDb(),
         fetchShamCashSettingsFromDb(),
         fetchStoreSettingsFromDb(),
         fetchServerNowFromDb(),
+        fetchBestSellerSalesFromDb(24),
       ]);
 
       if (serverNowMs !== null) {
@@ -618,6 +622,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       if (cats.length > 0) setAllCategories(cats);
       setProducts(prods);
+      setRemoteBestSellerSales(bestSales);
       setShamCashSettings(settings);
       setStoreSettings(stSettings);
 
@@ -1642,6 +1647,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       variants,
       stock: total,
       isNew: true,
+      isBestSeller: Boolean(input.isBestSeller),
     };
     setProducts((prev) => [newProd, ...prev]);
     showToast(`تمت إضافة "${input.name}" بنجاح`, 'success');
@@ -3026,6 +3032,23 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     ? staffRole === 'manager' || staffRole === 'supervisor'
     : true;
 
+  const bestSellerSales = useMemo<Record<string, number>>(() => {
+    if (isSupabaseEnabled) {
+      return remoteBestSellerSales;
+    }
+    const counts: Record<string, number> = {};
+    for (const ord of orders) {
+      if (ord.status === 'paid' || ord.status === 'confirmed' || ord.status === 'shipping' || ord.status === 'delivered') {
+        for (const item of ord.items) {
+          if (item.productId) {
+            counts[item.productId] = (counts[item.productId] ?? 0) + Math.max(0, item.quantity);
+          }
+        }
+      }
+    }
+    return counts;
+  }, [isSupabaseEnabled, remoteBestSellerSales, orders]);
+
   return (
     <StoreContext.Provider
       value={{
@@ -3034,6 +3057,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         canAccessAdmin,
         serverClockOffsetMs,
         products,
+        bestSellerSales,
         categories,
         allCategories,
         cart,

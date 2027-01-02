@@ -4,14 +4,14 @@ import { Search, SlidersHorizontal, RotateCcw } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { ProductCard } from '../../components/common/ProductCard';
 import { CategoryGroup } from '../../types';
-import { isProductSizeAvailable } from '../../config/storeConfig';
+import { isOfferProduct, isProductSizeAvailable } from '../../config/storeConfig';
 import { POPULAR_SEARCH_CHIPS, searchProductsSmart } from '../../utils/smartSearch';
 import { productBelongsToCategory, productBelongsToGroup } from '../../utils/productCategories';
 
 export const CategoryPage: React.FC = () => {
   const { slug } = useParams<{ slug?: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { products, categories } = useStore();
+  const { products, categories, bestSellerSales } = useStore();
 
   const initialGroup = (searchParams.get('group') as CategoryGroup | null) || 'all';
   const offersOnly = searchParams.get('offers') === 'true';
@@ -42,7 +42,7 @@ export const CategoryPage: React.FC = () => {
       list = list.filter((p) => productBelongsToGroup(p, initialGroup, categories));
     }
     if (offersOnly) {
-      list = list.filter((p) => p.oldPrice && p.oldPrice > p.price);
+      list = list.filter((p) => isOfferProduct(p, categories));
     }
     return list;
   }, [products, categories, activeCategory, initialGroup, offersOnly]);
@@ -107,11 +107,15 @@ export const CategoryPage: React.FC = () => {
     } else if (sortBy === 'newest') {
       list = [...list].sort((a, b) => (b.isNew ? 1 : 0) - (a.isNew ? 1 : 0));
     } else if (sortBy === 'bestseller') {
-      list = [...list].sort((a, b) => (b.isBestSeller ? 1 : 0) - (a.isBestSeller ? 1 : 0));
+      list = [...list].sort((a, b) => {
+        const manualDiff = (b.isBestSeller ? 1 : 0) - (a.isBestSeller ? 1 : 0);
+        if (manualDiff !== 0) return manualDiff;
+        return (bestSellerSales[b.id] ?? 0) - (bestSellerSales[a.id] ?? 0);
+      });
     }
 
     return { filteredProducts: list, isPartialMatchFallback: partialFallback };
-  }, [scopedProducts, categories, activeQuery, selectedSizeFilter, selectedColorFilter, sortBy]);
+  }, [scopedProducts, categories, activeQuery, selectedSizeFilter, selectedColorFilter, sortBy, bestSellerSales]);
 
   const hasActiveFilters = Boolean(
     localSearch.trim() || selectedSizeFilter || selectedColorFilter
